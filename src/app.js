@@ -687,6 +687,7 @@ function setTxPaymentMethod(method) {
   const safeIdx = idx >= 0 ? idx : 0;
   const safeMethod = PAYMENT_METHODS[safeIdx];
   state.txPaymentMethod = safeMethod;
+  if (!els.txMethodSlider) return;
   els.txMethodSlider.style.setProperty('--idx', String(safeIdx));
   els.txMethodSlider.querySelectorAll('[data-pay-method]').forEach((btn) => {
     const isMatch = btn.getAttribute('data-pay-method') === safeMethod;

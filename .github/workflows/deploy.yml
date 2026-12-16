@@ -25,20 +25,37 @@ jobs:
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+          ASSET_VERSION: ${{ github.sha }}
         run: |
           mkdir -p _site/src
           cp index.html styles.css .nojekyll _site/
           cp -r src/* _site/src/
-          if [ -n "$SUPABASE_URL" ] && [ -n "$SUPABASE_ANON_KEY" ]; then
-            node -e '
-              const fs = require("fs");
-              const p = "_site/src/config.js";
-              let content = fs.readFileSync(p, "utf8");
+          node -e '
+            const fs = require("fs");
+            const ver = (process.env.ASSET_VERSION || Date.now().toString()).slice(0, 8);
+            const htmlPath = "_site/index.html";
+            let html = fs.readFileSync(htmlPath, "utf8");
+            html = html
+              .replace("./styles.css", "./styles.css?v=" + ver)
+              .replace("./src/app.js", "./src/app.js?v=" + ver);
+            fs.writeFileSync(htmlPath, html);
+
+            for (const file of fs.readdirSync("_site/src")) {
+              if (!file.endsWith(".js")) continue;
+              const p = "_site/src/" + file;
+              let js = fs.readFileSync(p, "utf8");
+              js = js.replace(/(\.\/[a-zA-Z0-9_-]+\.js)(["\x27])/g, "$1?v=" + ver + "$2");
+              fs.writeFileSync(p, js);
+            }
+
+            if (process.env.SUPABASE_URL && process.env.SUPABASE_ANON_KEY) {
+              const cfgPath = "_site/src/config.js";
+              let content = fs.readFileSync(cfgPath, "utf8");
               content = content.replace("supabaseUrl: \x27\x27", "supabaseUrl: " + JSON.stringify(process.env.SUPABASE_URL));
               content = content.replace("supabaseAnonKey: \x27\x27", "supabaseAnonKey: " + JSON.stringify(process.env.SUPABASE_ANON_KEY));
-              fs.writeFileSync(p, content);
-            '
-          fi
+              fs.writeFileSync(cfgPath, content);
+            }
+          '
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
