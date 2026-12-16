@@ -1,0 +1,228 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  CITIES,
+  RETENTION_DAYS,
+  buildExcelSheetsData,
+  computeCitySummaries,
+  computeCustomerLedger,
+  computeRetentionRollup,
+  exportLedgerToCsv,
+  exportLedgerToExcelXml,
+  filterAndSortCustomers,
+  formatMoney,
+  getRetentionCutoffDate,
+  validateCustomerInput,
+  validateTransactionInput,
+} from '../src/ledger.js';
+import { getInitialDemoData } from '../src/demoData.js';
+
+test('includes all 5 required collection cities in order', () => {
+  assert.deepEqual(CITIES, [
+    'G.Madugulu',
+    'Paderu',
+    'Madugula',
+    'Kothakota',
+    'Chodavaram',
+  ]);
+});
+
+test('computes updated balance = opening + debit - credit accurately', () => {
+  const customer = {
+    id: 'c1',
+    city: 'Paderu',
+    name: 'Raju General Store',
+    opening_balance: 5000.5,
+  };
+  const transactions = [
+    { id: 't1', customer_id: 'c1', type: 'debit', amount: 1200.25, tx_date: '2026-12-10' },
+    { id: 't2', customer_id: 'c1', type: 'credit', amount: 3000.75, tx_date: '2026-12-11' },
+    { id: 't3', customer_id: 'c1', type: 'credit', amount: 500, tx_date: '2026-12-12' },
+    { id: 't4', customer_id: 'other', type: 'debit', amount: 9999, tx_date: '2026-12-12' },
+  ];
+
+  const ledger = computeCustomerLedger(customer, transactions);
+  assert.equal(ledger.openingBalance, 5000.5);
+  assert.equal(ledger.debitTotal, 1200.25);
+  assert.equal(ledger.creditTotal, 3500.75);
+  assert.equal(ledger.currentBalance, 2700);
+  assert.equal(ledger.transactions.length, 3);
+  assert.equal(ledger.transactions[0].id, 't3');
+});
+
+test('computes city summaries and overall totals across all 5 cities', () => {
+  const c1 = computeCustomerLedger(
+    { id: '1', city: 'G.Madugulu', name: 'A', opening_balance: 1000 },
+    [{ id: 't1', customer_id: '1', type: 'credit', amount: 400, tx_date: '2026-12-16' }],
+  );
+  const c2 = computeCustomerLedger(
+    { id: '2', city: 'Chodavaram', name: 'B', opening_balance: 2000 },
+    [{ id: 't2', customer_id: '2', type: 'debit', amount: 500, tx_date: '2026-12-16' }],
+  );
+
+  const summary = computeCitySummaries([c1, c2]);
+  assert.equal(summary.all.customerCount, 2);
+  assert.equal(summary.all.openingTotal, 3000);
+  assert.equal(summary.all.debitTotal, 500);
+  assert.equal(summary.all.creditTotal, 400);
+  assert.equal(summary.all.balanceTotal, 3100);
+  assert.equal(summary.byCity['G.Madugulu'].balanceTotal, 600);
+  assert.equal(summary.byCity['Chodavaram'].balanceTotal, 2500);
+  assert.equal(summary.byCity['Madugula'].customerCount, 0);
+});
+
+test('validates customer input and prevents duplicate names in same city', () => {
+  const existing = [
+    { id: '1', city: 'Kothakota', name: 'Lakshmi Traders' },
+  ];
+
+  const dup = validateCustomerInput(
+    { name: '  lakshmi traders ', city: 'Kothakota', openingBalance: 100 },
+    existing,
+  );
+  assert.equal(dup.valid, false);
+
+  // Same name in a different city is allowed
+  const diffCity = validateCustomerInput(
+    { name: 'Lakshmi Traders', city: 'Madugula', openingBalance: 100 },
+    existing,
+  );
+  assert.equal(diffCity.valid, true);
+
+  // Renaming same customer ignoring its own ID is allowed
+  const selfEdit = validateCustomerInput(
+    { name: 'Lakshmi Traders', city: 'Kothakota', openingBalance: 250 },
+    existing,
+    '1',
+  );
+  assert.equal(selfEdit.valid, true);
+  assert.equal(selfEdit.data.openingBalance, 250);
+});
+
+test('validates debit and credit transactions', () => {
+  assert.equal(
+    validateTransactionInput({ type: 'credit', amount: 0, txDate: '2026-12-16' }).valid,
+    false,
+  );
+  assert.equal(
+    validateTransactionInput({ type: 'invalid', amount: 100, txDate: '2026-12-16' }).valid,
+    false,
+  );
+  const ok = validateTransactionInput({
+    type: 'debit',
+    amount: '450.5',
+    txDate: '2026-12-16',
+  });
+  assert.equal(ok.valid, true);
+  assert.equal(ok.data.amount, 450.5);
+});
+
+test('filters by city and query and sorts by balance', () => {
+  const list = [
+    computeCustomerLedger({ id: '1', city: 'Paderu', name: 'Alpha', opening_balance: 500 }, []),
+    computeCustomerLedger({ id: '2', city: 'Paderu', name: 'Beta', opening_balance: 1500 }, []),
+    computeCustomerLedger({ id: '3', city: 'Madugula', name: 'Gamma', opening_balance: 9000 }, []),
+  ];
+
+  const paderuSorted = filterAndSortCustomers(list, {
+    city: 'Paderu',
+    sortBy: 'balance_desc',
+  });
+  assert.deepEqual(
+    paderuSorted.map((c) => c.name),
+    ['Beta', 'Alpha'],
+  );
+
+  const searched = filterAndSortCustomers(list, { query: 'gam' });
+  assert.deepEqual(
+    searched.map((c) => c.name),
+    ['Gamma'],
+  );
+});
+
+test('exports CSV and multi-sheet Excel data cleanly', () => {
+  const c1 = computeCustomerLedger(
+    {
+      id: '1',
+      city: 'Madugula',
+      name: 'Surya, Store',
+      opening_balance: 1000,
+      phone: '9999999999',
+      notes: 'Main road',
+    },
+    [{ id: 't1', customer_id: '1', type: 'credit', amount: 250, note: 'Cash', tx_date: '2026-12-16' }],
+  );
+
+  const csv = exportLedgerToCsv([c1]);
+  assert.match(csv, /^City,Customer Name,Opening Balance,Total Debit,Total Credit,Updated Balance/);
+  assert.match(csv, /"Surya, Store"/);
+  assert.match(csv, /750\.00/);
+
+  const sheets = buildExcelSheetsData([c1]);
+  assert.equal(sheets['Customer Balances'].length, 3); // header + 1 customer + TOTAL row
+  assert.equal(sheets['Customer Balances'][2][5], 750);
+  assert.equal(sheets['City Summary'].length, 7); // header + 5 cities + GRAND TOTAL
+  assert.equal(sheets['Transactions'].length, 2); // header + 1 transaction
+
+  const xml = exportLedgerToExcelXml([c1]);
+  assert.match(xml, /Worksheet ss:Name="Customer Balances"/);
+  assert.match(xml, /Worksheet ss:Name="City Summary"/);
+  assert.match(xml, /Worksheet ss:Name="Transactions"/);
+});
+
+test('formats negative and positive INR balances cleanly', () => {
+  assert.equal(formatMoney(1250, '₹'), '₹1,250.00');
+  assert.equal(formatMoney(-250, '₹'), '-₹250.00');
+});
+
+test('computes 4-week cutoff date and preserves updated balance when rolling up expired transactions', () => {
+  assert.equal(RETENTION_DAYS, 28);
+  const cutoff = getRetentionCutoffDate('2026-12-16', 28);
+  assert.equal(cutoff, '2026-11-18');
+
+  const customer = {
+    id: 'c1',
+    city: 'Paderu',
+    name: 'Araku Traders',
+    opening_balance: 1000,
+  };
+  const transactions = [
+    // Older than 4 weeks (< 2026-11-18) -> should roll into opening_balance (+500 - 200 = +300)
+    { id: 'old1', customer_id: 'c1', type: 'debit', amount: 500, tx_date: '2026-11-10' },
+    { id: 'old2', customer_id: 'c1', type: 'credit', amount: 200, tx_date: '2026-11-17' },
+    // Within 4 weeks (>= 2026-11-18) -> should be retained
+    { id: 'new1', customer_id: 'c1', type: 'credit', amount: 300, tx_date: '2026-11-18' },
+    { id: 'new2', customer_id: 'c1', type: 'debit', amount: 150, tx_date: '2026-12-16' },
+  ];
+
+  const before = computeCustomerLedger(customer, transactions);
+  const rollup = computeRetentionRollup(customer, transactions, cutoff);
+
+  assert.equal(rollup.expiredCount, 2);
+  assert.equal(rollup.newOpeningBalance, 1300);
+  assert.deepEqual(
+    rollup.retainedTransactions.map((t) => t.id),
+    ['new1', 'new2'],
+  );
+
+  const after = computeCustomerLedger(
+    { ...customer, opening_balance: rollup.newOpeningBalance },
+    rollup.retainedTransactions,
+  );
+  // Updated balance before and after 4-week cleanup must be identical
+  assert.equal(after.currentBalance, before.currentBalance);
+  assert.equal(after.currentBalance, 1150);
+});
+
+test('demo data seeds all 5 cities with recent transactions within 4 weeks', () => {
+  const ref = new Date('2026-12-16T12:00:00Z');
+  const demo = getInitialDemoData(ref);
+  const seededCities = new Set(demo.customers.map((c) => c.city));
+  for (const city of CITIES) {
+    assert.equal(seededCities.has(city), true);
+  }
+  const cutoff = getRetentionCutoffDate(ref, RETENTION_DAYS);
+  for (const tx of demo.transactions) {
+    assert.equal(tx.tx_date >= cutoff, true);
+  }
+});

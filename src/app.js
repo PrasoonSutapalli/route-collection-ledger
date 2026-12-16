@@ -1,0 +1,1324 @@
+import {
+  CITIES,
+  RETENTION_DAYS,
+  buildExcelSheetsData,
+  computeCitySummaries,
+  computeCustomerLedger,
+  computeRetentionRollup,
+  exportLedgerToCsv,
+  exportLedgerToExcelXml,
+  filterAndSortCustomers,
+  formatMoney,
+  getRetentionCutoffDate,
+  roundMoney,
+  validateCustomerInput,
+  validateTransactionInput,
+} from './ledger.js';
+import { getCloudConfig, saveCloudConfig } from './config.js';
+import { loadDemoStore, resetDemoStore, saveDemoStore } from './demoData.js';
+import {
+  createCustomerRecord,
+  createTransactionRecord,
+  deleteCustomerRecord,
+  deleteTransactionRecord,
+  fetchAllLedgerData,
+  getCurrentSession,
+  initSupabaseClient,
+  pruneOldTransactions,
+  signInWithEmail,
+  signOutUser,
+  signUpWithEmail,
+  updateCustomerRecord,
+} from './supabaseClient.js';
+
+const PIN_STORAGE_KEY = 'route_ledger_quick_pin_v1';
+
+const state = {
+  mode: 'demo',
+  config: getCloudConfig(),
+  session: null,
+  authMode: 'signin',
+  customers: [],
+  transactions: [],
+  ledgerCustomers: [],
+  activeCity: 'All',
+  searchQuery: '',
+  sortBy: 'name',
+  txModalType: 'credit',
+  pendingDeleteId: null,
+  isLocked: false,
+};
+
+const els = {
+  topbarActions: document.getElementById('topbarActions'),
+  syncStatusPill: document.getElementById('syncStatusPill'),
+  fileProtocolBanner: document.getElementById('fileProtocolBanner'),
+  demoModeBanner: document.getElementById('demoModeBanner'),
+  btnBannerConnectCloud: document.getElementById('btnBannerConnectCloud'),
+
+  cloudSetupView: document.getElementById('cloudSetupView'),
+  cloudSetupForm: document.getElementById('cloudSetupForm'),
+  setupSupabaseUrl: document.getElementById('setupSupabaseUrl'),
+  setupSupabaseKey: document.getElementById('setupSupabaseKey'),
+  setupCurrency: document.getElementById('setupCurrency'),
+  cloudSetupError: document.getElementById('cloudSetupError'),
+  btnUsePrototypeMode: document.getElementById('btnUsePrototypeMode'),
+
+  authView: document.getElementById('authView'),
+  authTitle: document.getElementById('authTitle'),
+  authForm: document.getElementById('authForm'),
+  authEmail: document.getElementById('authEmail'),
+  authPassword: document.getElementById('authPassword'),
+  authError: document.getElementById('authError'),
+  authSuccess: document.getElementById('authSuccess'),
+  authSubmitBtn: document.getElementById('authSubmitBtn'),
+  btnBackToCloudConfig: document.getElementById('btnBackToCloudConfig'),
+
+  pinLockView: document.getElementById('pinLockView'),
+  pinLockUserLabel: document.getElementById('pinLockUserLabel'),
+  pinUnlockForm: document.getElementById('pinUnlockForm'),
+  pinUnlockInput: document.getElementById('pinUnlockInput'),
+  pinUnlockError: document.getElementById('pinUnlockError'),
+  btnPinForgotSignOut: document.getElementById('btnPinForgotSignOut'),
+
+  dashboardView: document.getElementById('dashboardView'),
+  cityTabs: document.getElementById('cityTabs'),
+  kpiCustomers: document.getElementById('kpiCustomers'),
+  kpiScopeLabel: document.getElementById('kpiScopeLabel'),
+  kpiOpening: document.getElementById('kpiOpening'),
+  kpiDebit: document.getElementById('kpiDebit'),
+  kpiCredit: document.getElementById('kpiCredit'),
+  kpiBalance: document.getElementById('kpiBalance'),
+  searchInput: document.getElementById('searchInput'),
+  sortSelect: document.getElementById('sortSelect'),
+  btnAddCustomer: document.getElementById('btnAddCustomer'),
+  btnEmptyAdd: document.getElementById('btnEmptyAdd'),
+  ledgerTableWrap: document.getElementById('ledgerTableWrap'),
+  ledgerTableBody: document.getElementById('ledgerTableBody'),
+  ledgerCards: document.getElementById('ledgerCards'),
+  emptyState: document.getElementById('emptyState'),
+  emptyStateDesc: document.getElementById('emptyStateDesc'),
+
+  btnRefresh: document.getElementById('btnRefresh'),
+  btnExportExcel: document.getElementById('btnExportExcel'),
+  btnExportCsv: document.getElementById('btnExportCsv'),
+  btnPinSettings: document.getElementById('btnPinSettings'),
+  btnResetDemo: document.getElementById('btnResetDemo'),
+  btnCloudSettings: document.getElementById('btnCloudSettings'),
+  btnSignOut: document.getElementById('btnSignOut'),
+
+  customerModal: document.getElementById('customerModal'),
+  customerModalTitle: document.getElementById('customerModalTitle'),
+  customerForm: document.getElementById('customerForm'),
+  customerEditId: document.getElementById('customerEditId'),
+  customerCityInput: document.getElementById('customerCityInput'),
+  customerNameInput: document.getElementById('customerNameInput'),
+  customerOpeningInput: document.getElementById('customerOpeningInput'),
+  customerPhoneInput: document.getElementById('customerPhoneInput'),
+  customerNotesInput: document.getElementById('customerNotesInput'),
+  customerFormError: document.getElementById('customerFormError'),
+  customerSaveBtn: document.getElementById('customerSaveBtn'),
+
+  renameModal: document.getElementById('renameModal'),
+  renameForm: document.getElementById('renameForm'),
+  renameCustomerId: document.getElementById('renameCustomerId'),
+  renameCurrentLabel: document.getElementById('renameCurrentLabel'),
+  renameNewNameInput: document.getElementById('renameNewNameInput'),
+  renameError: document.getElementById('renameError'),
+
+  txModal: document.getElementById('txModal'),
+  txForm: document.getElementById('txForm'),
+  txCustomerId: document.getElementById('txCustomerId'),
+  txCustomerBanner: document.getElementById('txCustomerBanner'),
+  btnTypeCredit: document.getElementById('btnTypeCredit'),
+  btnTypeDebit: document.getElementById('btnTypeDebit'),
+  txAmountInput: document.getElementById('txAmountInput'),
+  txPreviewAmount: document.getElementById('txPreviewAmount'),
+  txDateInput: document.getElementById('txDateInput'),
+  txNoteInput: document.getElementById('txNoteInput'),
+  txFormError: document.getElementById('txFormError'),
+  txSaveBtn: document.getElementById('txSaveBtn'),
+
+  historyModal: document.getElementById('historyModal'),
+  historyModalTitle: document.getElementById('historyModalTitle'),
+  historyModalSubtitle: document.getElementById('historyModalSubtitle'),
+  historySummary: document.getElementById('historySummary'),
+  historyList: document.getElementById('historyList'),
+
+  deleteModal: document.getElementById('deleteModal'),
+  deleteConfirmText: document.getElementById('deleteConfirmText'),
+  deleteError: document.getElementById('deleteError'),
+  confirmDeleteBtn: document.getElementById('confirmDeleteBtn'),
+
+  pinSetupModal: document.getElementById('pinSetupModal'),
+  pinSetupForm: document.getElementById('pinSetupForm'),
+  pinSetupInput: document.getElementById('pinSetupInput'),
+  pinSetupError: document.getElementById('pinSetupError'),
+  btnDisablePin: document.getElementById('btnDisablePin'),
+  btnLockNow: document.getElementById('btnLockNow'),
+
+  toast: document.getElementById('toast'),
+};
+
+function showToast(message) {
+  els.toast.textContent = message;
+  els.toast.hidden = false;
+  clearTimeout(showToast._timer);
+  showToast._timer = setTimeout(() => {
+    els.toast.hidden = true;
+  }, 3000);
+}
+
+function setSyncState(isSyncing, text = 'Cloud Synced') {
+  els.syncStatusPill.textContent = text;
+  els.syncStatusPill.classList.toggle('syncing', Boolean(isSyncing));
+}
+
+function getTodayIso() {
+  const now = new Date();
+  const offset = now.getTimezoneOffset();
+  const local = new Date(now.getTime() - offset * 60000);
+  return local.toISOString().slice(0, 10);
+}
+
+function populateCityOptions() {
+  els.customerCityInput.replaceChildren();
+  for (const city of CITIES) {
+    const opt = document.createElement('option');
+    opt.value = city;
+    opt.textContent = city;
+    els.customerCityInput.appendChild(opt);
+  }
+}
+
+function showView(viewName) {
+  els.cloudSetupView.hidden = viewName !== 'setup';
+  els.authView.hidden = viewName !== 'auth';
+  els.pinLockView.hidden = viewName !== 'pin';
+  els.dashboardView.hidden = viewName !== 'dashboard';
+  els.topbarActions.hidden = viewName !== 'dashboard';
+  els.demoModeBanner.hidden = !(viewName === 'dashboard' && state.mode === 'demo');
+  els.btnResetDemo.hidden = state.mode !== 'demo';
+  els.btnPinSettings.hidden = state.mode !== 'cloud';
+  els.btnSignOut.hidden = state.mode !== 'cloud';
+}
+
+function openModal(modalEl) {
+  modalEl.hidden = false;
+}
+
+function closeModal(modalEl) {
+  modalEl.hidden = true;
+}
+
+function closeAllModals() {
+  for (const m of [
+    els.customerModal,
+    els.renameModal,
+    els.txModal,
+    els.historyModal,
+    els.deleteModal,
+    els.pinSetupModal,
+  ]) {
+    closeModal(m);
+  }
+}
+
+function getSavedPin() {
+  try {
+    return localStorage.getItem(PIN_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+async function bootstrap() {
+  if (window.location.protocol === 'file:') {
+    els.fileProtocolBanner.hidden = false;
+  }
+
+  populateCityOptions();
+  bindEvents();
+
+  state.config = getCloudConfig();
+  if (!state.config.supabaseUrl || !state.config.supabaseAnonKey) {
+    await enterDemoMode();
+    return;
+  }
+
+  state.mode = 'cloud';
+  await connectAndCheckSession();
+}
+
+async function enterDemoMode() {
+  state.mode = 'demo';
+  state.session = null;
+  state.isLocked = false;
+  showView('dashboard');
+  await refreshLedger();
+}
+
+function prefillCloudSetupForm() {
+  els.setupSupabaseUrl.value = state.config.supabaseUrl || '';
+  els.setupSupabaseKey.value = state.config.supabaseAnonKey || '';
+  els.setupCurrency.value = state.config.currencySymbol || '₹';
+}
+
+async function connectAndCheckSession() {
+  try {
+    await initSupabaseClient(state.config);
+    const session = await getCurrentSession();
+    state.session = session;
+
+    if (!session) {
+      showView('auth');
+      return;
+    }
+
+    if (getSavedPin() && !state.isLocked) {
+      // Unlock initially after fresh load or require PIN if already locked
+      state.isLocked = true;
+      els.pinLockUserLabel.textContent = session.user?.email || '';
+      els.pinUnlockInput.value = '';
+      showView('pin');
+      return;
+    }
+
+    showView('dashboard');
+    await refreshLedger();
+  } catch (err) {
+    showToast(err.message || 'Could not connect to Supabase.');
+    prefillCloudSetupForm();
+    showView('setup');
+  }
+}
+
+async function refreshLedger() {
+  if (state.mode === 'demo') {
+    const demo = loadDemoStore();
+    const cutoffDate = getRetentionCutoffDate(new Date(), RETENTION_DAYS);
+    let prunedCount = 0;
+
+    for (const cust of demo.customers) {
+      const rollup = computeRetentionRollup(cust, demo.transactions, cutoffDate);
+      if (rollup.expiredCount > 0) {
+        cust.opening_balance = rollup.newOpeningBalance;
+        prunedCount += rollup.expiredCount;
+      }
+    }
+    if (prunedCount > 0) {
+      demo.transactions = demo.transactions.filter((t) => String(t.tx_date || '') >= cutoffDate);
+      saveDemoStore(demo);
+    }
+
+    state.customers = demo.customers;
+    state.transactions = demo.transactions;
+    recomputeAndRender();
+    setSyncState(false, 'Prototype Mode');
+    if (prunedCount > 0) {
+      showToast(`Cleaned up ${prunedCount} entry(s) older than 4 weeks.`);
+    }
+    return;
+  }
+
+  setSyncState(true, 'Syncing...');
+  try {
+    let prunedCount = 0;
+    try {
+      const pruneRes = await pruneOldTransactions(RETENTION_DAYS);
+      prunedCount = Number(pruneRes?.deleted_transactions || 0);
+    } catch {
+      // Fallback handled below if RPC is not deployed yet
+    }
+
+    let { customers, transactions } = await fetchAllLedgerData();
+
+    // Client-side safety fallback if RPC was unavailable
+    const cutoffDate = getRetentionCutoffDate(new Date(), RETENTION_DAYS);
+    const hasExpired = transactions.some((t) => String(t.tx_date || '') < cutoffDate);
+    if (hasExpired) {
+      for (const cust of customers) {
+        const rollup = computeRetentionRollup(cust, transactions, cutoffDate);
+        if (rollup.expiredCount > 0) {
+          await updateCustomerRecord(cust.id, {
+            openingBalance: rollup.newOpeningBalance,
+          });
+          const expiredTxs = transactions.filter(
+            (t) => t.customer_id === cust.id && String(t.tx_date || '') < cutoffDate,
+          );
+          for (const tx of expiredTxs) {
+            await deleteTransactionRecord(tx.id);
+            prunedCount += 1;
+          }
+        }
+      }
+      const reloaded = await fetchAllLedgerData();
+      customers = reloaded.customers;
+      transactions = reloaded.transactions;
+    }
+
+    state.customers = customers;
+    state.transactions = transactions;
+    recomputeAndRender();
+    setSyncState(false, 'Cloud Synced');
+    if (prunedCount > 0) {
+      showToast(
+        `Cleaned up ${prunedCount} entry(s) older than 4 weeks (balances carried forward).`,
+      );
+    }
+  } catch (err) {
+    setSyncState(true, 'Sync Error');
+    showToast(err.message || 'Failed to sync ledger data.');
+  }
+}
+
+function recomputeAndRender() {
+  state.ledgerCustomers = state.customers.map((c) =>
+    computeCustomerLedger(c, state.transactions),
+  );
+  renderCityTabs();
+  renderSummary();
+  renderCustomers();
+}
+
+function renderCityTabs() {
+  const summaries = computeCitySummaries(state.ledgerCustomers);
+  els.cityTabs.replaceChildren();
+
+  const tabs = [
+    { key: 'All', label: 'All Cities', count: summaries.all.customerCount },
+    ...CITIES.map((city) => ({
+      key: city,
+      label: city,
+      count: summaries.byCity[city].customerCount,
+    })),
+  ];
+
+  for (const tab of tabs) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `city-tab${state.activeCity === tab.key ? ' active' : ''}`;
+    btn.textContent = tab.label;
+
+    const badge = document.createElement('span');
+    badge.className = 'city-count';
+    badge.textContent = String(tab.count);
+    btn.appendChild(badge);
+
+    btn.addEventListener('click', () => {
+      state.activeCity = tab.key;
+      renderCityTabs();
+      renderSummary();
+      renderCustomers();
+    });
+
+    els.cityTabs.appendChild(btn);
+  }
+}
+
+function renderSummary() {
+  const summaries = computeCitySummaries(state.ledgerCustomers);
+  const bucket =
+    state.activeCity === 'All'
+      ? summaries.all
+      : summaries.byCity[state.activeCity] || summaries.all;
+
+  const cur = state.config.currencySymbol;
+  els.kpiCustomers.textContent = String(bucket.customerCount);
+  els.kpiScopeLabel.textContent = state.activeCity === 'All' ? 'All 5 Cities' : state.activeCity;
+  els.kpiOpening.textContent = formatMoney(bucket.openingTotal, cur);
+  els.kpiDebit.textContent = formatMoney(bucket.debitTotal, cur);
+  els.kpiCredit.textContent = formatMoney(bucket.creditTotal, cur);
+  els.kpiBalance.textContent = formatMoney(bucket.balanceTotal, cur);
+}
+
+function renderCustomers() {
+  const visible = filterAndSortCustomers(state.ledgerCustomers, {
+    city: state.activeCity,
+    query: state.searchQuery,
+    sortBy: state.sortBy,
+  });
+
+  const cur = state.config.currencySymbol;
+  els.ledgerTableBody.replaceChildren();
+  els.ledgerCards.replaceChildren();
+
+  if (visible.length === 0) {
+    els.ledgerTableWrap.hidden = true;
+    els.ledgerCards.hidden = true;
+    els.emptyState.hidden = false;
+    els.emptyStateDesc.textContent = state.searchQuery
+      ? 'No customer matches your search query.'
+      : `No customers yet in ${state.activeCity === 'All' ? 'any city' : state.activeCity}. Click "+ Add Customer" to add one.`;
+    return;
+  }
+
+  els.emptyState.hidden = true;
+  els.ledgerTableWrap.hidden = false;
+  els.ledgerCards.hidden = false;
+
+  for (const cust of visible) {
+    els.ledgerTableBody.appendChild(buildTableRow(cust, cur));
+    els.ledgerCards.appendChild(buildMobileCard(cust, cur));
+  }
+}
+
+function buildTableRow(cust, cur) {
+  const tr = document.createElement('tr');
+
+  // Name + phone/notes
+  const tdName = document.createElement('td');
+  const nameDiv = document.createElement('div');
+  nameDiv.className = 'cust-name-main';
+  nameDiv.textContent = cust.name;
+  tdName.appendChild(nameDiv);
+  if (cust.phone || cust.notes) {
+    const meta = document.createElement('div');
+    meta.className = 'cust-meta';
+    meta.textContent = [cust.phone, cust.notes].filter(Boolean).join(' · ');
+    tdName.appendChild(meta);
+  }
+  tr.appendChild(tdName);
+
+  // City
+  const tdCity = document.createElement('td');
+  const pill = document.createElement('span');
+  pill.className = 'city-pill';
+  pill.textContent = cust.city;
+  tdCity.appendChild(pill);
+  tr.appendChild(tdCity);
+
+  // Opening
+  const tdOpen = document.createElement('td');
+  tdOpen.className = 'num';
+  tdOpen.textContent = formatMoney(cust.openingBalance, cur);
+  tr.appendChild(tdOpen);
+
+  // Debit
+  const tdDebit = document.createElement('td');
+  tdDebit.className = 'num val-debit';
+  tdDebit.textContent = formatMoney(cust.debitTotal, cur);
+  tr.appendChild(tdDebit);
+
+  // Credit
+  const tdCredit = document.createElement('td');
+  tdCredit.className = 'num val-credit';
+  tdCredit.textContent = formatMoney(cust.creditTotal, cur);
+  tr.appendChild(tdCredit);
+
+  // Updated Balance
+  const tdBal = document.createElement('td');
+  tdBal.className = `num val-balance ${
+    cust.currentBalance > 0 ? 'positive' : cust.currentBalance < 0 ? 'negative' : ''
+  }`;
+  tdBal.textContent = formatMoney(cust.currentBalance, cur);
+  tr.appendChild(tdBal);
+
+  // Actions
+  const tdAct = document.createElement('td');
+  const actWrap = document.createElement('div');
+  actWrap.className = 'row-actions';
+  actWrap.append(
+    makeActionBtn('+ Credit', 'btn btn-xs btn-credit', () => openTxModal(cust.id, 'credit')),
+    makeActionBtn('+ Debit', 'btn btn-xs btn-debit', () => openTxModal(cust.id, 'debit')),
+    makeActionBtn('History', 'btn btn-xs btn-ghost', () => openHistoryModal(cust.id)),
+    makeActionBtn('Rename', 'btn btn-xs btn-outline', () => openRenameModal(cust.id)),
+    makeActionBtn('Edit', 'btn btn-xs btn-outline', () => openCustomerModal(cust.id)),
+    makeActionBtn('Remove', 'btn btn-xs btn-danger-soft', () => openDeleteModal(cust.id)),
+  );
+  tdAct.appendChild(actWrap);
+  tr.appendChild(tdAct);
+
+  return tr;
+}
+
+function buildMobileCard(cust, cur) {
+  const card = document.createElement('article');
+  card.className = 'cust-card';
+
+  const head = document.createElement('div');
+  head.className = 'cust-card-head';
+
+  const titleWrap = document.createElement('div');
+  const title = document.createElement('div');
+  title.className = 'cust-name-main';
+  title.textContent = cust.name;
+  titleWrap.appendChild(title);
+  if (cust.phone || cust.notes) {
+    const meta = document.createElement('div');
+    meta.className = 'cust-meta';
+    meta.textContent = [cust.phone, cust.notes].filter(Boolean).join(' · ');
+    titleWrap.appendChild(meta);
+  }
+
+  const cityPill = document.createElement('span');
+  cityPill.className = 'city-pill';
+  cityPill.textContent = cust.city;
+  head.append(titleWrap, cityPill);
+
+  const metrics = document.createElement('div');
+  metrics.className = 'cust-card-metrics';
+  metrics.append(
+    makeMetricItem('Opening', formatMoney(cust.openingBalance, cur)),
+    makeMetricItem('Updated Balance', formatMoney(cust.currentBalance, cur), 'val-balance positive'),
+    makeMetricItem('Debit (+)', formatMoney(cust.debitTotal, cur), 'val-debit'),
+    makeMetricItem('Credit (-)', formatMoney(cust.creditTotal, cur), 'val-credit'),
+  );
+
+  const primaryActions = document.createElement('div');
+  primaryActions.className = 'cust-card-actions';
+  primaryActions.append(
+    makeActionBtn('+ Credit (Paid)', 'btn btn-sm btn-credit', () => openTxModal(cust.id, 'credit')),
+    makeActionBtn('+ Debit (Due)', 'btn btn-sm btn-debit', () => openTxModal(cust.id, 'debit')),
+  );
+
+  const secondaryActions = document.createElement('div');
+  secondaryActions.className = 'cust-card-secondary';
+  secondaryActions.append(
+    makeActionBtn('History', 'btn btn-xs btn-ghost', () => openHistoryModal(cust.id)),
+    makeActionBtn('Rename', 'btn btn-xs btn-outline', () => openRenameModal(cust.id)),
+    makeActionBtn('Edit', 'btn btn-xs btn-outline', () => openCustomerModal(cust.id)),
+    makeActionBtn('Remove', 'btn btn-xs btn-danger-soft', () => openDeleteModal(cust.id)),
+  );
+
+  card.append(head, metrics, primaryActions, secondaryActions);
+  return card;
+}
+
+function makeMetricItem(label, valueText, extraClass = '') {
+  const wrap = document.createElement('div');
+  wrap.className = 'metric-item';
+  const span = document.createElement('span');
+  span.textContent = label;
+  const strong = document.createElement('strong');
+  if (extraClass) strong.className = extraClass;
+  strong.textContent = valueText;
+  wrap.append(span, strong);
+  return wrap;
+}
+
+function makeActionBtn(label, className, onClick) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = className;
+  btn.textContent = label;
+  btn.addEventListener('click', onClick);
+  return btn;
+}
+
+function getCustomerById(customerId) {
+  return state.ledgerCustomers.find((c) => c.id === customerId) || null;
+}
+
+// --- Modals ---
+function openCustomerModal(customerId = null) {
+  els.customerFormError.hidden = true;
+  if (customerId) {
+    const cust = getCustomerById(customerId);
+    if (!cust) return;
+    els.customerModalTitle.textContent = 'Edit Customer';
+    els.customerSaveBtn.textContent = 'Update Customer';
+    els.customerEditId.value = cust.id;
+    els.customerCityInput.value = cust.city;
+    els.customerNameInput.value = cust.name;
+    els.customerOpeningInput.value = String(cust.openingBalance);
+    els.customerPhoneInput.value = cust.phone || '';
+    els.customerNotesInput.value = cust.notes || '';
+  } else {
+    els.customerModalTitle.textContent = 'Add New Customer';
+    els.customerSaveBtn.textContent = 'Add Customer';
+    els.customerEditId.value = '';
+    els.customerCityInput.value = state.activeCity === 'All' ? CITIES[0] : state.activeCity;
+    els.customerNameInput.value = '';
+    els.customerOpeningInput.value = '0';
+    els.customerPhoneInput.value = '';
+    els.customerNotesInput.value = '';
+  }
+  openModal(els.customerModal);
+  els.customerNameInput.focus();
+}
+
+function openRenameModal(customerId) {
+  const cust = getCustomerById(customerId);
+  if (!cust) return;
+  els.renameError.hidden = true;
+  els.renameCustomerId.value = cust.id;
+  els.renameCurrentLabel.textContent = `City: ${cust.city} · Current name: ${cust.name}`;
+  els.renameNewNameInput.value = cust.name;
+  openModal(els.renameModal);
+  els.renameNewNameInput.focus();
+  els.renameNewNameInput.select();
+}
+
+function openTxModal(customerId, initialType = 'credit') {
+  const cust = getCustomerById(customerId);
+  if (!cust) return;
+  els.txFormError.hidden = true;
+  els.txCustomerId.value = cust.id;
+  els.txAmountInput.value = '';
+  els.txDateInput.value = getTodayIso();
+  els.txNoteInput.value = '';
+
+  const cur = state.config.currencySymbol;
+  els.txCustomerBanner.replaceChildren();
+  const left = document.createElement('strong');
+  left.textContent = `${cust.name} (${cust.city})`;
+  const right = document.createElement('span');
+  right.textContent = `Current Bal: ${formatMoney(cust.currentBalance, cur)}`;
+  els.txCustomerBanner.append(left, right);
+
+  setTxModalType(initialType);
+  openModal(els.txModal);
+  els.txAmountInput.focus();
+}
+
+function setTxModalType(type) {
+  state.txModalType = type;
+  els.btnTypeCredit.classList.toggle('active-credit', type === 'credit');
+  els.btnTypeDebit.classList.toggle('active-debit', type === 'debit');
+  updateTxPreview();
+}
+
+function updateTxPreview() {
+  const cust = getCustomerById(els.txCustomerId.value);
+  if (!cust) return;
+  const rawAmt = Number(els.txAmountInput.value || 0);
+  const delta = Number.isFinite(rawAmt) && rawAmt > 0 ? roundMoney(rawAmt) : 0;
+  const nextBal =
+    state.txModalType === 'debit'
+      ? roundMoney(cust.currentBalance + delta)
+      : roundMoney(cust.currentBalance - delta);
+  els.txPreviewAmount.textContent = formatMoney(nextBal, state.config.currencySymbol);
+}
+
+function openHistoryModal(customerId) {
+  const cust = getCustomerById(customerId);
+  if (!cust) return;
+  const cur = state.config.currencySymbol;
+
+  els.historyModalTitle.textContent = cust.name;
+  els.historyModalSubtitle.textContent = `${cust.city}${cust.phone ? ` · ${cust.phone}` : ''}`;
+
+  els.historySummary.replaceChildren(
+    makeHistoryStat('Opening', formatMoney(cust.openingBalance, cur)),
+    makeHistoryStat('Debit (+)', formatMoney(cust.debitTotal, cur)),
+    makeHistoryStat('Credit (-)', formatMoney(cust.creditTotal, cur)),
+    makeHistoryStat('Balance', formatMoney(cust.currentBalance, cur)),
+  );
+
+  els.historyList.replaceChildren();
+  if (cust.transactions.length === 0) {
+    const p = document.createElement('p');
+    p.className = 'muted';
+    p.textContent = 'No debit or credit entries recorded yet for this customer.';
+    els.historyList.appendChild(p);
+  } else {
+    for (const tx of cust.transactions) {
+      const row = document.createElement('div');
+      row.className = 'history-row';
+
+      const left = document.createElement('div');
+      left.className = 'history-row-left';
+      const badge = document.createElement('span');
+      badge.className = `history-badge ${tx.type}`;
+      badge.textContent = tx.type === 'debit' ? 'Debit (+)' : 'Credit (-)';
+      const meta = document.createElement('span');
+      meta.className = 'cust-meta';
+      meta.textContent = `${tx.tx_date}${tx.note ? ` · ${tx.note}` : ''}`;
+      left.append(badge, meta);
+
+      const right = document.createElement('div');
+      right.className = 'history-row-right';
+      const amt = document.createElement('strong');
+      amt.className = tx.type === 'debit' ? 'val-debit' : 'val-credit';
+      amt.textContent = `${tx.type === 'debit' ? '+' : '-'}${formatMoney(tx.amount, cur)}`;
+      const delBtn = makeActionBtn('Delete', 'btn btn-xs btn-danger-soft', async () => {
+        await handleDeleteTransaction(tx.id, cust.id);
+      });
+      right.append(amt, delBtn);
+
+      row.append(left, right);
+      els.historyList.appendChild(row);
+    }
+  }
+
+  openModal(els.historyModal);
+}
+
+function makeHistoryStat(label, value) {
+  const div = document.createElement('div');
+  div.className = 'history-stat';
+  const span = document.createElement('span');
+  span.textContent = label;
+  const strong = document.createElement('strong');
+  strong.textContent = value;
+  div.append(span, strong);
+  return div;
+}
+
+function openDeleteModal(customerId) {
+  const cust = getCustomerById(customerId);
+  if (!cust) return;
+  state.pendingDeleteId = cust.id;
+  els.deleteError.hidden = true;
+  els.deleteConfirmText.textContent = `Remove "${cust.name}" (${cust.city}) with updated balance ${formatMoney(
+    cust.currentBalance,
+    state.config.currencySymbol,
+  )}? This also removes their payment history.`;
+  openModal(els.deleteModal);
+}
+
+function makeLocalId(prefix) {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function saveCurrentDemoState() {
+  saveDemoStore({
+    customers: state.customers,
+    transactions: state.transactions,
+  });
+}
+
+async function persistCreateCustomer({ city, name, openingBalance, phone, notes }) {
+  if (state.mode === 'demo') {
+    const nowIso = new Date().toISOString();
+    const record = {
+      id: makeLocalId('demo-c'),
+      city,
+      name,
+      opening_balance: openingBalance,
+      phone: phone || '',
+      notes: notes || '',
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+    state.customers.push(record);
+    saveCurrentDemoState();
+    return record;
+  }
+  const created = await createCustomerRecord({
+    userId: state.session.user.id,
+    city,
+    name,
+    openingBalance,
+    phone,
+    notes,
+  });
+  state.customers.push(created);
+  return created;
+}
+
+async function persistUpdateCustomer(customerId, updates) {
+  if (state.mode === 'demo') {
+    let updatedRecord = null;
+    const nowIso = new Date().toISOString();
+    state.customers = state.customers.map((c) => {
+      if (c.id !== customerId) return c;
+      updatedRecord = {
+        ...c,
+        ...(updates.name !== undefined ? { name: updates.name } : {}),
+        ...(updates.city !== undefined ? { city: updates.city } : {}),
+        ...(updates.openingBalance !== undefined
+          ? { opening_balance: updates.openingBalance }
+          : {}),
+        ...(updates.phone !== undefined ? { phone: updates.phone } : {}),
+        ...(updates.notes !== undefined ? { notes: updates.notes } : {}),
+        updated_at: nowIso,
+      };
+      return updatedRecord;
+    });
+    saveCurrentDemoState();
+    return updatedRecord;
+  }
+  const updated = await updateCustomerRecord(customerId, updates);
+  state.customers = state.customers.map((c) => (c.id === customerId ? updated : c));
+  return updated;
+}
+
+async function persistDeleteCustomer(customerId) {
+  if (state.mode === 'cloud') {
+    await deleteCustomerRecord(customerId);
+  }
+  state.customers = state.customers.filter((c) => c.id !== customerId);
+  state.transactions = state.transactions.filter((t) => t.customer_id !== customerId);
+  if (state.mode === 'demo') saveCurrentDemoState();
+}
+
+async function persistCreateTransaction({ customerId, type, amount, note, txDate }) {
+  if (state.mode === 'demo') {
+    const record = {
+      id: makeLocalId('demo-t'),
+      customer_id: customerId,
+      type,
+      amount,
+      note: note || '',
+      tx_date: txDate,
+      created_at: new Date().toISOString(),
+    };
+    state.transactions.unshift(record);
+    saveCurrentDemoState();
+    return record;
+  }
+  const tx = await createTransactionRecord({
+    userId: state.session.user.id,
+    customerId,
+    type,
+    amount,
+    note,
+    txDate,
+  });
+  state.transactions.unshift(tx);
+  return tx;
+}
+
+async function handleDeleteTransaction(txId, customerId) {
+  try {
+    setSyncState(true, 'Updating...');
+    if (state.mode === 'cloud') {
+      await deleteTransactionRecord(txId);
+    }
+    state.transactions = state.transactions.filter((t) => t.id !== txId);
+    if (state.mode === 'demo') saveCurrentDemoState();
+    recomputeAndRender();
+    setSyncState(false, state.mode === 'demo' ? 'Prototype Mode' : 'Cloud Synced');
+    openHistoryModal(customerId);
+    showToast('Transaction deleted and balance updated.');
+  } catch (err) {
+    setSyncState(true, 'Sync Error');
+    showToast(err.message || 'Could not delete transaction.');
+  }
+}
+
+async function handleExportExcel() {
+  const exportCustomers =
+    state.activeCity === 'All' && !state.searchQuery
+      ? state.ledgerCustomers
+      : filterAndSortCustomers(state.ledgerCustomers, {
+          city: state.activeCity,
+          query: state.searchQuery,
+          sortBy: state.sortBy,
+        });
+
+  if (exportCustomers.length === 0) {
+    showToast('No customer data to export.');
+    return;
+  }
+
+  const fileSlug = state.activeCity === 'All' ? 'all-cities' : state.activeCity.toLowerCase();
+  const dateStr = getTodayIso();
+  const sheetsData = buildExcelSheetsData(exportCustomers);
+
+  try {
+    const XLSX = await import('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm');
+    const wb = XLSX.utils.book_new();
+    for (const [sheetName, rows] of Object.entries(sheetsData)) {
+      const ws = XLSX.utils.aoa_to_sheet(rows);
+      XLSX.utils.book_append_sheet(wb, ws, sheetName.slice(0, 31));
+    }
+    XLSX.writeFile(wb, `collection-ledger-${fileSlug}-${dateStr}.xlsx`);
+    showToast('Excel (.xlsx) downloaded.');
+  } catch {
+    // Fallback to Excel XML (.xls) if CDN is unreachable
+    const xml = exportLedgerToExcelXml(exportCustomers);
+    const blob = new Blob([xml], { type: 'application/vnd.ms-excel' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `collection-ledger-${fileSlug}-${dateStr}.xls`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Excel (.xls) downloaded.');
+  }
+}
+
+// --- Event Listeners ---
+function bindEvents() {
+  // Close modals
+  document.querySelectorAll('[data-close-modal]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-close-modal');
+      const modal = document.getElementById(id);
+      if (modal) closeModal(modal);
+    });
+  });
+
+  document.querySelectorAll('.modal-backdrop').forEach((backdrop) => {
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) closeModal(backdrop);
+    });
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeAllModals();
+  });
+
+  // Cloud Setup Form
+  els.cloudSetupForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    els.cloudSetupError.hidden = true;
+    const supabaseUrl = els.setupSupabaseUrl.value.trim();
+    const supabaseAnonKey = els.setupSupabaseKey.value.trim();
+    const currencySymbol = els.setupCurrency.value.trim() || '₹';
+
+    if (!supabaseUrl.startsWith('https://')) {
+      els.cloudSetupError.textContent = 'Supabase URL must start with https://';
+      els.cloudSetupError.hidden = false;
+      return;
+    }
+
+    saveCloudConfig({ supabaseUrl, supabaseAnonKey, currencySymbol });
+    state.config = getCloudConfig();
+    state.mode = 'cloud';
+    await connectAndCheckSession();
+  });
+
+  els.btnUsePrototypeMode.addEventListener('click', async () => {
+    await enterDemoMode();
+  });
+
+  els.btnBannerConnectCloud.addEventListener('click', () => {
+    prefillCloudSetupForm();
+    showView('setup');
+  });
+
+  els.btnResetDemo.addEventListener('click', async () => {
+    resetDemoStore();
+    await refreshLedger();
+    showToast('Prototype sample data reset.');
+  });
+
+  // Auth Tabs
+  document.querySelectorAll('[data-auth-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.authMode = btn.getAttribute('data-auth-mode');
+      document.querySelectorAll('[data-auth-mode]').forEach((b) => {
+        b.classList.toggle('active', b === btn);
+      });
+      const isSignUp = state.authMode === 'signup';
+      els.authTitle.textContent = isSignUp ? 'Create Ledger Account' : 'Sign In to Your Ledger';
+      els.authSubmitBtn.textContent = isSignUp ? 'Create Account' : 'Sign In';
+      els.authError.hidden = true;
+      els.authSuccess.hidden = true;
+    });
+  });
+
+  // Auth Form
+  els.authForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    els.authError.hidden = true;
+    els.authSuccess.hidden = true;
+    els.authSubmitBtn.disabled = true;
+
+    const email = els.authEmail.value.trim();
+    const password = els.authPassword.value;
+
+    try {
+      if (state.authMode === 'signup') {
+        const res = await signUpWithEmail(email, password);
+        if (res.session) {
+          state.session = res.session;
+          state.isLocked = false;
+          showView('dashboard');
+          await refreshLedger();
+        } else {
+          els.authSuccess.textContent =
+            'Account created! Check your email to confirm, then sign in.';
+          els.authSuccess.hidden = false;
+        }
+      } else {
+        const res = await signInWithEmail(email, password);
+        state.session = res.session;
+        state.isLocked = false;
+        showView('dashboard');
+        await refreshLedger();
+      }
+    } catch (err) {
+      els.authError.textContent = err.message || 'Authentication failed.';
+      els.authError.hidden = false;
+    } finally {
+      els.authSubmitBtn.disabled = false;
+    }
+  });
+
+  els.btnBackToCloudConfig.addEventListener('click', () => {
+    prefillCloudSetupForm();
+    showView('setup');
+  });
+
+  // PIN Lock
+  els.pinUnlockForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    els.pinUnlockError.hidden = true;
+    if (els.pinUnlockInput.value === getSavedPin()) {
+      state.isLocked = false;
+      showView('dashboard');
+      await refreshLedger();
+    } else {
+      els.pinUnlockError.textContent = 'Incorrect PIN.';
+      els.pinUnlockError.hidden = false;
+    }
+  });
+
+  els.btnPinForgotSignOut.addEventListener('click', async () => {
+    localStorage.removeItem(PIN_STORAGE_KEY);
+    await signOutUser();
+    state.session = null;
+    showView('auth');
+  });
+
+  els.btnPinSettings.addEventListener('click', () => {
+    els.pinSetupError.hidden = true;
+    const existing = getSavedPin();
+    els.pinSetupInput.value = '';
+    els.btnDisablePin.hidden = !existing;
+    els.btnLockNow.hidden = !existing;
+    openModal(els.pinSetupModal);
+  });
+
+  els.pinSetupForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    els.pinSetupError.hidden = true;
+    const pin = els.pinSetupInput.value.trim();
+    if (!/^\d{4}$/.test(pin)) {
+      els.pinSetupError.textContent = 'PIN must be exactly 4 digits.';
+      els.pinSetupError.hidden = false;
+      return;
+    }
+    localStorage.setItem(PIN_STORAGE_KEY, pin);
+    closeModal(els.pinSetupModal);
+    showToast('4-digit quick lock PIN saved on this device.');
+  });
+
+  els.btnDisablePin.addEventListener('click', () => {
+    localStorage.removeItem(PIN_STORAGE_KEY);
+    closeModal(els.pinSetupModal);
+    showToast('Quick lock PIN removed.');
+  });
+
+  els.btnLockNow.addEventListener('click', () => {
+    closeModal(els.pinSetupModal);
+    state.isLocked = true;
+    els.pinLockUserLabel.textContent = state.session?.user?.email || '';
+    els.pinUnlockInput.value = '';
+    showView('pin');
+  });
+
+  // Topbar actions
+  els.btnRefresh.addEventListener('click', () => refreshLedger());
+  els.btnExportExcel.addEventListener('click', () => handleExportExcel());
+  els.btnExportCsv.addEventListener('click', () => {
+    const visible = filterAndSortCustomers(state.ledgerCustomers, {
+      city: state.activeCity,
+      query: state.searchQuery,
+      sortBy: state.sortBy,
+    });
+    const csv = exportLedgerToCsv(visible);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `collection-ledger-${state.activeCity.toLowerCase()}-${getTodayIso()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('CSV exported.');
+  });
+
+  els.btnCloudSettings.addEventListener('click', () => {
+    prefillCloudSetupForm();
+    showView('setup');
+  });
+
+  els.btnSignOut.addEventListener('click', async () => {
+    await signOutUser();
+    state.session = null;
+    state.isLocked = false;
+    state.customers = [];
+    state.transactions = [];
+    showView('auth');
+  });
+
+  // Search, sort, add
+  els.searchInput.addEventListener('input', (e) => {
+    state.searchQuery = e.target.value;
+    renderCustomers();
+  });
+
+  els.sortSelect.addEventListener('change', (e) => {
+    state.sortBy = e.target.value;
+    renderCustomers();
+  });
+
+  els.btnAddCustomer.addEventListener('click', () => openCustomerModal(null));
+  els.btnEmptyAdd.addEventListener('click', () => openCustomerModal(null));
+
+  // Add / Edit Customer Submit
+  els.customerForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    els.customerFormError.hidden = true;
+    const editId = els.customerEditId.value || null;
+    const validation = validateCustomerInput(
+      {
+        name: els.customerNameInput.value,
+        city: els.customerCityInput.value,
+        openingBalance: els.customerOpeningInput.value,
+      },
+      state.customers,
+      editId,
+    );
+
+    if (!validation.valid) {
+      els.customerFormError.textContent = validation.error;
+      els.customerFormError.hidden = false;
+      return;
+    }
+
+    els.customerSaveBtn.disabled = true;
+    setSyncState(true, 'Saving...');
+
+    try {
+      const phone = els.customerPhoneInput.value.trim();
+      const notes = els.customerNotesInput.value.trim();
+
+      if (editId) {
+        const updated = await persistUpdateCustomer(editId, {
+          ...validation.data,
+          phone,
+          notes,
+        });
+        showToast(`Updated "${updated.name}".`);
+      } else {
+        const created = await persistCreateCustomer({
+          ...validation.data,
+          phone,
+          notes,
+        });
+        showToast(`Added "${created.name}" in ${created.city}.`);
+      }
+
+      recomputeAndRender();
+      setSyncState(false, state.mode === 'demo' ? 'Prototype Mode' : 'Cloud Synced');
+      closeModal(els.customerModal);
+    } catch (err) {
+      setSyncState(true, 'Sync Error');
+      els.customerFormError.textContent = err.message || 'Could not save customer.';
+      els.customerFormError.hidden = false;
+    } finally {
+      els.customerSaveBtn.disabled = false;
+    }
+  });
+
+  // Rename Customer Submit
+  els.renameForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    els.renameError.hidden = true;
+    const cust = getCustomerById(els.renameCustomerId.value);
+    if (!cust) return;
+
+    const validation = validateCustomerInput(
+      {
+        name: els.renameNewNameInput.value,
+        city: cust.city,
+        openingBalance: cust.openingBalance,
+      },
+      state.customers,
+      cust.id,
+    );
+
+    if (!validation.valid) {
+      els.renameError.textContent = validation.error;
+      els.renameError.hidden = false;
+      return;
+    }
+
+    try {
+      setSyncState(true, 'Renaming...');
+      const updated = await persistUpdateCustomer(cust.id, { name: validation.data.name });
+      recomputeAndRender();
+      setSyncState(false, state.mode === 'demo' ? 'Prototype Mode' : 'Cloud Synced');
+      closeModal(els.renameModal);
+      showToast(`Renamed to "${updated.name}".`);
+    } catch (err) {
+      setSyncState(true, 'Sync Error');
+      els.renameError.textContent = err.message || 'Could not rename customer.';
+      els.renameError.hidden = false;
+    }
+  });
+
+  // Transaction Modal Type & Preview
+  els.btnTypeCredit.addEventListener('click', () => setTxModalType('credit'));
+  els.btnTypeDebit.addEventListener('click', () => setTxModalType('debit'));
+  els.txAmountInput.addEventListener('input', updateTxPreview);
+
+  els.txForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    els.txFormError.hidden = true;
+    const customerId = els.txCustomerId.value;
+    const validation = validateTransactionInput({
+      type: state.txModalType,
+      amount: els.txAmountInput.value,
+      txDate: els.txDateInput.value,
+    });
+
+    if (!validation.valid) {
+      els.txFormError.textContent = validation.error;
+      els.txFormError.hidden = false;
+      return;
+    }
+
+    els.txSaveBtn.disabled = true;
+    setSyncState(true, 'Saving...');
+
+    try {
+      const tx = await persistCreateTransaction({
+        customerId,
+        type: validation.data.type,
+        amount: validation.data.amount,
+        note: els.txNoteInput.value.trim(),
+        txDate: validation.data.txDate,
+      });
+      recomputeAndRender();
+      setSyncState(false, state.mode === 'demo' ? 'Prototype Mode' : 'Cloud Synced');
+      closeModal(els.txModal);
+      showToast(
+        `${tx.type === 'debit' ? 'Debit' : 'Credit'} of ${formatMoney(
+          tx.amount,
+          state.config.currencySymbol,
+        )} recorded.`,
+      );
+    } catch (err) {
+      setSyncState(true, 'Sync Error');
+      els.txFormError.textContent = err.message || 'Could not save entry.';
+      els.txFormError.hidden = false;
+    } finally {
+      els.txSaveBtn.disabled = false;
+    }
+  });
+
+  // Delete Customer Confirm
+  els.confirmDeleteBtn.addEventListener('click', async () => {
+    const id = state.pendingDeleteId;
+    if (!id) return;
+    els.deleteError.hidden = true;
+    els.confirmDeleteBtn.disabled = true;
+    setSyncState(true, 'Removing...');
+
+    try {
+      await persistDeleteCustomer(id);
+      recomputeAndRender();
+      setSyncState(false, state.mode === 'demo' ? 'Prototype Mode' : 'Cloud Synced');
+      closeModal(els.deleteModal);
+      showToast('Customer removed.');
+    } catch (err) {
+      setSyncState(true, 'Sync Error');
+      els.deleteError.textContent = err.message || 'Could not remove customer.';
+      els.deleteError.hidden = false;
+    } finally {
+      els.confirmDeleteBtn.disabled = false;
+    }
+  });
+}
+
+bootstrap();

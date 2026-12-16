@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0f4c5c" />
+    <title>Route Collection Ledger — G.Madugulu · Paderu · Madugula · Kothakota · Chodavaram</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <!-- Top Bar -->
+      <header class="topbar">
+        <div class="topbar-inner">
+          <div class="brand">
+            <div class="brand-mark" aria-hidden="true">₹</div>
+            <div>
+              <h1>Route Collection Ledger</h1>
+              <p class="brand-sub">G.Madugulu · Paderu · Madugula · Kothakota · Chodavaram</p>
+            </div>
+          </div>
+
+          <div class="topbar-actions" id="topbarActions" hidden>
+            <span class="sync-pill" id="syncStatusPill">Cloud Synced</span>
+            <button type="button" class="btn btn-ghost btn-sm" id="btnRefresh" title="Refresh data">
+              Refresh
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btnExportExcel">
+              Export Excel
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btnExportCsv">
+              Export CSV
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btnPinSettings">
+              PIN Lock
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btnResetDemo" hidden>
+              Reset Demo
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btnCloudSettings">
+              Connect Cloud
+            </button>
+            <button type="button" class="btn btn-outline btn-sm" id="btnSignOut">
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- File protocol warning (if opened outside web URL) -->
+      <div class="banner-warn" id="fileProtocolBanner" hidden>
+        This app is designed to run over HTTPS via your live web URL (GitHub Pages), not as a local file.
+      </div>
+
+      <!-- Prototype Mode Banner -->
+      <div class="banner-demo" id="demoModeBanner" hidden>
+        <span>
+          <strong>Prototype Preview Mode</strong> — Testing with sample data (saved in this browser). Connect Supabase anytime for multi-device cloud sync.
+        </span>
+        <button type="button" class="btn btn-xs btn-primary" id="btnBannerConnectCloud">
+          Connect Cloud Database
+        </button>
+      </div>
+
+      <!-- View 1: Cloud Setup View -->
+      <main class="auth-shell" id="cloudSetupView" hidden>
+        <section class="auth-card">
+          <div class="auth-badge">Cloud Setup</div>
+          <h2>Connect Your Cloud Database</h2>
+          <p class="muted">
+            Enter your Supabase Project URL and Anon Key once so your customer balances sync live across your phone and computer.
+          </p>
+          <form id="cloudSetupForm" class="stack-form">
+            <label class="field">
+              <span>Supabase Project URL</span>
+              <input
+                type="url"
+                id="setupSupabaseUrl"
+                placeholder="https://your-project-id.supabase.co"
+                required
+              />
+            </label>
+            <label class="field">
+              <span>Supabase Anon Key</span>
+              <textarea
+                id="setupSupabaseKey"
+                rows="3"
+                placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                required
+              ></textarea>
+            </label>
+            <label class="field">
+              <span>Currency Symbol</span>
+              <input type="text" id="setupCurrency" value="₹" maxlength="4" />
+            </label>
+            <p class="form-error" id="cloudSetupError" hidden></p>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary btn-block">Save &amp; Continue</button>
+            </div>
+          </form>
+          <div class="auth-footer">
+            <button type="button" class="link-btn" id="btnUsePrototypeMode">
+              Back to Prototype Preview (No Cloud Needed Yet)
+            </button>
+          </div>
+        </section>
+      </main>
+
+      <!-- View 2: Sign In / Sign Up View -->
+      <main class="auth-shell" id="authView" hidden>
+        <section class="auth-card">
+          <div class="auth-badge">Cloud Login</div>
+          <h2 id="authTitle">Sign In to Your Ledger</h2>
+          <p class="muted">
+            Access your 5-town customer balances securely from any phone or computer via this URL.
+          </p>
+
+          <div class="auth-tabs" role="tablist">
+            <button type="button" class="auth-tab active" data-auth-mode="signin">Sign In</button>
+            <button type="button" class="auth-tab" data-auth-mode="signup">Create Account</button>
+          </div>
+
+          <form id="authForm" class="stack-form">
+            <label class="field">
+              <span>Email Address</span>
+              <input type="email" id="authEmail" placeholder="you@example.com" required autocomplete="email" />
+            </label>
+            <label class="field">
+              <span>Password</span>
+              <input
+                type="password"
+                id="authPassword"
+                placeholder="Minimum 6 characters"
+                minlength="6"
+                required
+                autocomplete="current-password"
+              />
+            </label>
+            <p class="form-error" id="authError" hidden></p>
+            <p class="form-success" id="authSuccess" hidden></p>
+            <button type="submit" class="btn btn-primary btn-block" id="authSubmitBtn">Sign In</button>
+          </form>
+
+          <div class="auth-footer">
+            <button type="button" class="link-btn" id="btnBackToCloudConfig">Change Cloud Database Settings</button>
+          </div>
+        </section>
+      </main>
+
+      <!-- View 3: Optional PIN Lock Screen -->
+      <main class="auth-shell" id="pinLockView" hidden>
+        <section class="auth-card pin-card">
+          <div class="auth-badge">Screen Locked</div>
+          <h2>Enter 4-Digit Field PIN</h2>
+          <p class="muted" id="pinLockUserLabel"></p>
+          <form id="pinUnlockForm" class="stack-form">
+            <label class="field">
+              <span>PIN</span>
+              <input
+                type="password"
+                id="pinUnlockInput"
+                inputmode="numeric"
+                pattern="[0-9]{4}"
+                maxlength="4"
+                placeholder="••••"
+                required
+              />
+            </label>
+            <p class="form-error" id="pinUnlockError" hidden></p>
+            <button type="submit" class="btn btn-primary btn-block">Unlock Ledger</button>
+          </form>
+          <div class="auth-footer">
+            <button type="button" class="link-btn" id="btnPinForgotSignOut">Sign Out Instead</button>
+          </div>
+        </section>
+      </main>
+
+      <!-- View 4: Main Collection Dashboard -->
+      <main class="dashboard" id="dashboardView" hidden>
+        <!-- City Tabs -->
+        <nav class="city-tabs" id="cityTabs" aria-label="Collection Cities"></nav>
+
+        <!-- Summary Cards -->
+        <section class="summary-grid" aria-label="Balance Summary">
+          <article class="kpi-card">
+            <span class="kpi-label">Customers</span>
+            <strong class="kpi-value" id="kpiCustomers">0</strong>
+            <span class="kpi-foot" id="kpiScopeLabel">All Cities</span>
+          </article>
+          <article class="kpi-card">
+            <span class="kpi-label">Opening Balance</span>
+            <strong class="kpi-value" id="kpiOpening">₹0.00</strong>
+            <span class="kpi-foot">Starting dues</span>
+          </article>
+          <article class="kpi-card kpi-debit">
+            <span class="kpi-label">Total Debit (+)</span>
+            <strong class="kpi-value" id="kpiDebit">₹0.00</strong>
+            <span class="kpi-foot">Added to balance</span>
+          </article>
+          <article class="kpi-card kpi-credit">
+            <span class="kpi-label">Total Credit (-)</span>
+            <strong class="kpi-value" id="kpiCredit">₹0.00</strong>
+            <span class="kpi-foot">Payments collected</span>
+          </article>
+          <article class="kpi-card kpi-balance">
+            <span class="kpi-label">Updated Balance</span>
+            <strong class="kpi-value" id="kpiBalance">₹0.00</strong>
+            <span class="kpi-foot">Opening + Debit - Credit</span>
+          </article>
+        </section>
+
+        <!-- Controls Toolbar -->
+        <section class="toolbar">
+          <div class="toolbar-search">
+            <input
+              type="search"
+              id="searchInput"
+              placeholder="Search customer name, phone, or note..."
+              aria-label="Search customers"
+            />
+          </div>
+          <div class="toolbar-right">
+            <select id="sortSelect" aria-label="Sort customers">
+              <option value="name">Sort: Name (A–Z)</option>
+              <option value="balance_desc">Sort: Highest Balance</option>
+              <option value="balance_asc">Sort: Lowest Balance</option>
+              <option value="recent">Sort: Recently Updated</option>
+            </select>
+            <button type="button" class="btn btn-primary" id="btnAddCustomer">
+              + Add Customer
+            </button>
+          </div>
+        </section>
+
+        <!-- Desktop Table -->
+        <section class="ledger-table-wrap" id="ledgerTableWrap">
+          <table class="ledger-table">
+            <thead>
+              <tr>
+                <th>Customer Name</th>
+                <th>City</th>
+                <th class="num">Opening Bal</th>
+                <th class="num">Debit (+)</th>
+                <th class="num">Credit (-)</th>
+                <th class="num">Updated Balance</th>
+                <th class="actions-col">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="ledgerTableBody"></tbody>
+          </table>
+        </section>
+
+        <!-- Mobile Cards -->
+        <section class="ledger-cards" id="ledgerCards"></section>
+
+        <!-- Empty State -->
+        <section class="empty-state" id="emptyState" hidden>
+          <h3>No customers found</h3>
+          <p class="muted" id="emptyStateDesc">
+            Add your first customer in this city to start tracking opening balance, debits, and credit collections.
+          </p>
+          <button type="button" class="btn btn-primary" id="btnEmptyAdd">+ Add Customer</button>
+        </section>
+      </main>
+    </div>
+
+    <!-- Modal: Add / Edit Customer -->
+    <div class="modal-backdrop" id="customerModal" hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="customerModalTitle">
+        <div class="modal-header">
+          <h3 id="customerModalTitle">Add New Customer</h3>
+          <button type="button" class="icon-close" data-close-modal="customerModal" aria-label="Close">×</button>
+        </div>
+        <form id="customerForm" class="stack-form">
+          <input type="hidden" id="customerEditId" />
+          <label class="field">
+            <span>City</span>
+            <select id="customerCityInput" required></select>
+          </label>
+          <label class="field">
+            <span>Customer Name</span>
+            <input type="text" id="customerNameInput" placeholder="e.g. Sri Venkateswara Traders" required />
+          </label>
+          <label class="field">
+            <span>Opening Balance</span>
+            <input type="number" id="customerOpeningInput" step="0.01" value="0" required />
+          </label>
+          <label class="field">
+            <span>Phone (Optional)</span>
+            <input type="tel" id="customerPhoneInput" placeholder="e.g. 9876543210" />
+          </label>
+          <label class="field">
+            <span>Notes (Optional)</span>
+            <input type="text" id="customerNotesInput" placeholder="Shop landmark or route note" />
+          </label>
+          <p class="form-error" id="customerFormError" hidden></p>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-ghost" data-close-modal="customerModal">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="customerSaveBtn">Save Customer</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Modal: Rename Customer -->
+    <div class="modal-backdrop" id="renameModal" hidden>
+      <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="renameModalTitle">
+        <div class="modal-header">
+          <h3 id="renameModalTitle">Rename Customer</h3>
+          <button type="button" class="icon-close" data-close-modal="renameModal" aria-label="Close">×</button>
+        </div>
+        <form id="renameForm" class="stack-form">
+          <input type="hidden" id="renameCustomerId" />
+          <p class="muted" id="renameCurrentLabel"></p>
+          <label class="field">
+            <span>New Customer Name</span>
+            <input type="text" id="renameNewNameInput" required />
+          </label>
+          <p class="form-error" id="renameError" hidden></p>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-ghost" data-close-modal="renameModal">Cancel</button>
+            <button type="submit" class="btn btn-primary">Rename</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Modal: Record Debit / Credit -->
+    <div class="modal-backdrop" id="txModal" hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="txModalTitle">
+        <div class="modal-header">
+          <h3 id="txModalTitle">Record Payment / Entry</h3>
+          <button type="button" class="icon-close" data-close-modal="txModal" aria-label="Close">×</button>
+        </div>
+        <form id="txForm" class="stack-form">
+          <input type="hidden" id="txCustomerId" />
+          <div class="tx-customer-banner" id="txCustomerBanner"></div>
+
+          <div class="tx-type-toggle" role="group" aria-label="Transaction Type">
+            <button type="button" class="tx-type-btn active-credit" data-tx-type="credit" id="btnTypeCredit">
+              Credit (-) · Payment Collected
+            </button>
+            <button type="button" class="tx-type-btn" data-tx-type="debit" id="btnTypeDebit">
+              Debit (+) · Add to Balance
+            </button>
+          </div>
+
+          <label class="field">
+            <span>Amount</span>
+            <input type="number" id="txAmountInput" step="0.01" min="0.01" placeholder="0.00" required />
+          </label>
+
+          <div class="balance-preview" id="txBalancePreview">
+            <span>Balance After Entry:</span>
+            <strong id="txPreviewAmount">₹0.00</strong>
+          </div>
+
+          <div class="two-col">
+            <label class="field">
+              <span>Date</span>
+              <input type="date" id="txDateInput" required />
+            </label>
+            <label class="field">
+              <span>Note (Optional)</span>
+              <input type="text" id="txNoteInput" placeholder="Cash / UPI / Bill #" />
+            </label>
+          </div>
+
+          <p class="form-error" id="txFormError" hidden></p>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-ghost" data-close-modal="txModal">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="txSaveBtn">Save Entry</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Modal: Customer Transaction History -->
+    <div class="modal-backdrop" id="historyModal" hidden>
+      <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="historyModalTitle">
+        <div class="modal-header">
+          <div>
+            <h3 id="historyModalTitle">Customer Ledger History</h3>
+            <p class="muted" id="historyModalSubtitle"></p>
+          </div>
+          <button type="button" class="icon-close" data-close-modal="historyModal" aria-label="Close">×</button>
+        </div>
+        <div class="history-summary" id="historySummary"></div>
+        <p class="cust-meta" style="margin-top: 10px;">
+          Keeps up to 4 weeks (28 days) of transactions. Older entries are automatically rolled into Opening Balance and removed.
+        </p>
+        <div class="history-list" id="historyList"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-close-modal="historyModal">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: Remove Customer Confirmation -->
+    <div class="modal-backdrop" id="deleteModal" hidden>
+      <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle">
+        <div class="modal-header">
+          <h3 id="deleteModalTitle">Remove Customer</h3>
+          <button type="button" class="icon-close" data-close-modal="deleteModal" aria-label="Close">×</button>
+        </div>
+        <div class="stack-form">
+          <p id="deleteConfirmText"></p>
+          <p class="form-error" id="deleteError" hidden></p>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-ghost" data-close-modal="deleteModal">Cancel</button>
+            <button type="button" class="btn btn-danger" id="confirmDeleteBtn">Remove Customer</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: PIN Lock Setup -->
+    <div class="modal-backdrop" id="pinSetupModal" hidden>
+      <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="pinSetupTitle">
+        <div class="modal-header">
+          <h3 id="pinSetupTitle">Field Quick-Lock PIN</h3>
+          <button type="button" class="icon-close" data-close-modal="pinSetupModal" aria-label="Close">×</button>
+        </div>
+        <form id="pinSetupForm" class="stack-form">
+          <p class="muted">
+            Set a 4-digit PIN on this device to quickly lock the screen between towns.
+          </p>
+          <label class="field">
+            <span>4-Digit PIN</span>
+            <input
+              type="password"
+              id="pinSetupInput"
+              inputmode="numeric"
+              pattern="[0-9]{4}"
+              maxlength="4"
+              placeholder="e.g. 1234"
+              required
+            />
+          </label>
+          <p class="form-error" id="pinSetupError" hidden></p>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-ghost" id="btnDisablePin" hidden>Remove PIN</button>
+            <button type="button" class="btn btn-ghost" id="btnLockNow" hidden>Lock Now</button>
+            <button type="submit" class="btn btn-primary">Save PIN</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div class="toast" id="toast" hidden role="status" aria-live="polite"></div>
+
+    <script type="module" src="./src/app.js"></script>
+  </body>
+</html>
