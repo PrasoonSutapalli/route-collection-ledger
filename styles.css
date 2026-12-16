@@ -846,6 +846,51 @@ body {
   color: var(--debit);
 }
 
+.pay-slider {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 4px;
+  user-select: none;
+  touch-action: pan-y;
+}
+
+.pay-slider-thumb {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc((100% - 8px) / 3);
+  border-radius: 7px;
+  background: var(--primary);
+  box-shadow: 0 2px 8px rgba(15, 76, 92, 0.25);
+  transform: translateX(calc(var(--idx, 0) * 100%));
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 0;
+}
+
+.pay-slider-opt {
+  position: relative;
+  z-index: 1;
+  border: none;
+  background: transparent;
+  padding: 10px 8px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+  cursor: pointer;
+  border-radius: 7px;
+  transition: color 0.18s ease;
+}
+
+.pay-slider-opt.active {
+  color: #ffffff;
+}
+
 .balance-preview {
   display: flex;
   justify-content: space-between;

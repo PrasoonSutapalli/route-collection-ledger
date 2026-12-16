@@ -45,6 +45,7 @@ const state = {
   searchQuery: '',
   sortBy: 'name',
   txModalType: 'credit',
+  txPaymentMethod: 'Cash',
   pendingDeleteId: null,
   isLocked: false,
 };
@@ -135,7 +136,7 @@ const els = {
   txAmountInput: document.getElementById('txAmountInput'),
   txPreviewAmount: document.getElementById('txPreviewAmount'),
   txDateInput: document.getElementById('txDateInput'),
-  txNoteInput: document.getElementById('txNoteInput'),
+  txMethodSlider: document.getElementById('txMethodSlider'),
   txFormError: document.getElementById('txFormError'),
   txSaveBtn: document.getElementById('txSaveBtn'),
 
@@ -657,7 +658,7 @@ function openTxModal(customerId, initialType = 'credit') {
   els.txCustomerId.value = cust.id;
   els.txAmountInput.value = '';
   els.txDateInput.value = getTodayIso();
-  els.txNoteInput.value = '';
+  setTxPaymentMethod('Cash');
 
   const cur = state.config.currencySymbol;
   els.txCustomerBanner.replaceChildren();
@@ -677,6 +678,21 @@ function setTxModalType(type) {
   els.btnTypeCredit.classList.toggle('active-credit', type === 'credit');
   els.btnTypeDebit.classList.toggle('active-debit', type === 'debit');
   updateTxPreview();
+}
+
+const PAYMENT_METHODS = ['Cash', 'UPI', 'Card'];
+
+function setTxPaymentMethod(method) {
+  const idx = PAYMENT_METHODS.indexOf(method);
+  const safeIdx = idx >= 0 ? idx : 0;
+  const safeMethod = PAYMENT_METHODS[safeIdx];
+  state.txPaymentMethod = safeMethod;
+  els.txMethodSlider.style.setProperty('--idx', String(safeIdx));
+  els.txMethodSlider.querySelectorAll('[data-pay-method]').forEach((btn) => {
+    const isMatch = btn.getAttribute('data-pay-method') === safeMethod;
+    btn.classList.toggle('active', isMatch);
+    btn.setAttribute('aria-checked', isMatch ? 'true' : 'false');
+  });
 }
 
 function updateTxPreview() {
@@ -1247,10 +1263,36 @@ function bindEvents() {
     }
   });
 
-  // Transaction Modal Type & Preview
+  // Transaction Modal Type, Payment Method Slider & Preview
   els.btnTypeCredit.addEventListener('click', () => setTxModalType('credit'));
   els.btnTypeDebit.addEventListener('click', () => setTxModalType('debit'));
   els.txAmountInput.addEventListener('input', updateTxPreview);
+
+  els.txMethodSlider.querySelectorAll('[data-pay-method]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setTxPaymentMethod(btn.getAttribute('data-pay-method'));
+    });
+  });
+
+  // Allow sliding / dragging across Cash | UPI | Card
+  let sliderDragging = false;
+  const pickMethodFromPointer = (clientX) => {
+    const rect = els.txMethodSlider.getBoundingClientRect();
+    if (!rect.width) return;
+    const ratio = Math.min(0.999, Math.max(0, (clientX - rect.left) / rect.width));
+    const idx = Math.floor(ratio * PAYMENT_METHODS.length);
+    setTxPaymentMethod(PAYMENT_METHODS[idx]);
+  };
+  els.txMethodSlider.addEventListener('pointerdown', (e) => {
+    sliderDragging = true;
+    pickMethodFromPointer(e.clientX);
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (sliderDragging) pickMethodFromPointer(e.clientX);
+  });
+  window.addEventListener('pointerup', () => {
+    sliderDragging = false;
+  });
 
   els.txForm.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1276,7 +1318,7 @@ function bindEvents() {
         customerId,
         type: validation.data.type,
         amount: validation.data.amount,
-        note: els.txNoteInput.value.trim(),
+        note: state.txPaymentMethod,
         txDate: validation.data.txDate,
       });
       recomputeAndRender();

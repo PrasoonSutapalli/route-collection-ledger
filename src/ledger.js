@@ -385,7 +385,7 @@ export function buildExcelSheetsData(ledgerCustomers = []) {
   allTxs.sort((a, b) => String(b.txDate).localeCompare(String(a.txDate)));
 
   const txRows = [
-    ['Date', 'City', 'Customer Name', 'Type', 'Amount', 'Note'],
+    ['Date', 'City', 'Customer Name', 'Type', 'Amount', 'Payment Method'],
     ...allTxs.map((t) => [t.txDate, t.city, t.customerName, t.type, t.amount, t.note]),
   ];
 

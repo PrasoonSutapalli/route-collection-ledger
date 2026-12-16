@@ -361,16 +361,26 @@
             <strong id="txPreviewAmount">₹0.00</strong>
           </div>
 
-          <div class="two-col">
-            <label class="field">
-              <span>Date</span>
-              <input type="date" id="txDateInput" required />
-            </label>
-            <label class="field">
-              <span>Note (Optional)</span>
-              <input type="text" id="txNoteInput" placeholder="Cash / UPI / Bill #" />
-            </label>
+          <div class="field">
+            <span>Payment Method</span>
+            <div class="pay-slider" id="txMethodSlider" role="radiogroup" aria-label="Payment Method" style="--idx: 0;">
+              <div class="pay-slider-thumb" aria-hidden="true"></div>
+              <button type="button" class="pay-slider-opt active" data-pay-method="Cash" data-idx="0" role="radio" aria-checked="true">
+                Cash
+              </button>
+              <button type="button" class="pay-slider-opt" data-pay-method="UPI" data-idx="1" role="radio" aria-checked="false">
+                UPI
+              </button>
+              <button type="button" class="pay-slider-opt" data-pay-method="Card" data-idx="2" role="radio" aria-checked="false">
+                Card
+              </button>
+            </div>
           </div>
+
+          <label class="field">
+            <span>Date</span>
+            <input type="date" id="txDateInput" required />
+          </label>
 
           <p class="form-error" id="txFormError" hidden></p>
           <div class="modal-actions">
