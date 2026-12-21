@@ -1,9 +1,9 @@
 # Route Collection Ledger
 
-A cloud-synced web app for tracking customer collections across **G.Madugulu**, **Paderu**, **Madugula**, **Kothakota**, and **Chodavaram**, hosted on **GitHub Pages** with **Supabase** as the cloud database.
+A cloud-synced web app for tracking customer collections across **G.Madugulu**, **Paderu**, **Madugula**, **Kothakota**, **Chodavaram**, and **Jollaput**, hosted on **GitHub Pages** with **Supabase** as the cloud database.
 
 ## Features
-- **5 Route Cities**: `G.Madugulu`, `Paderu`, `Madugula`, `Kothakota`, `Chodavaram` + `All Cities` overview.
+- **6 Route Cities**: `G.Madugulu`, `Paderu`, `Madugula`, `Kothakota`, `Chodavaram`, `Jollaput` + `All Cities` overview.
 - **Automatic Balance Calculation**: `Updated Balance = Opening Balance + Total Debit - Total Credit`.
 - **Customer Management**: Add new customers, rename customers, edit opening balance/city/phone/notes, and remove customers with confirmation.
 - **Payment & Ledger History**: Record Debit (`+`) and Credit (`-`) entries with live balance preview, dates, notes, and full transaction history.

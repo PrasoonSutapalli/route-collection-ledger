@@ -426,7 +426,7 @@ function renderSummary() {
 
   const cur = state.config.currencySymbol;
   els.kpiCustomers.textContent = String(bucket.customerCount);
-  els.kpiScopeLabel.textContent = state.activeCity === 'All' ? 'All 5 Cities' : state.activeCity;
+  els.kpiScopeLabel.textContent = state.activeCity === 'All' ? 'All 6 Cities' : state.activeCity;
   els.kpiOpening.textContent = formatMoney(bucket.openingTotal, cur);
   els.kpiDebit.textContent = formatMoney(bucket.debitTotal, cur);
   els.kpiCredit.textContent = formatMoney(bucket.creditTotal, cur);

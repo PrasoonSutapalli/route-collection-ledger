@@ -8,6 +8,7 @@ export const CITIES = [
   'Madugula',
   'Kothakota',
   'Chodavaram',
+  'Jollaput',
 ];
 
 export const RETENTION_DAYS = 28;
@@ -201,7 +202,7 @@ export function validateCustomerInput(
     return { valid: false, error: 'Customer name is required.' };
   }
   if (!CITIES.includes(city)) {
-    return { valid: false, error: 'Please select one of the 5 collection cities.' };
+    return { valid: false, error: 'Please select one of the 6 collection cities.' };
   }
   const numOpening = Number(openingBalance ?? 0);
   if (!Number.isFinite(numOpening)) {

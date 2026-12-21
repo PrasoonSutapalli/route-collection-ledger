@@ -12,7 +12,7 @@ function isoDaysAgo(referenceDate, daysAgo) {
 }
 
 /**
- * Generate realistic sample customers and recent (<4 weeks) transactions across all 5 cities.
+ * Generate realistic sample customers and recent (<4 weeks) transactions across all 6 cities.
  */
 export function getInitialDemoData(referenceDate = new Date()) {
   const nowIso = referenceDate.toISOString();
@@ -74,6 +74,16 @@ export function getInitialDemoData(referenceDate = new Date()) {
       opening_balance: 5400,
       phone: '9121466778',
       notes: 'Market street',
+      created_at: nowIso,
+      updated_at: nowIso,
+    },
+    {
+      id: 'demo-c7',
+      city: 'Jollaput',
+      name: 'Godavari Hill Agencies',
+      opening_balance: 3800,
+      phone: '9490577889',
+      notes: 'Dam road',
       created_at: nowIso,
       updated_at: nowIso,
     },

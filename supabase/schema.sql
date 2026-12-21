@@ -8,7 +8,7 @@ create table if not exists public.customers (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
   city text not null check (
-    city in ('G.Madugulu', 'Paderu', 'Madugula', 'Kothakota', 'Chodavaram')
+    city in ('G.Madugulu', 'Paderu', 'Madugula', 'Kothakota', 'Chodavaram', 'Jollaput')
   ),
   name text not null check (char_length(trim(name)) > 0),
   opening_balance numeric(12, 2) not null default 0,

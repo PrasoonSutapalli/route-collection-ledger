@@ -17,13 +17,14 @@ import {
 } from '../src/ledger.js';
 import { getInitialDemoData } from '../src/demoData.js';
 
-test('includes all 5 required collection cities in order', () => {
+test('includes all 6 required collection cities in order', () => {
   assert.deepEqual(CITIES, [
     'G.Madugulu',
     'Paderu',
     'Madugula',
     'Kothakota',
     'Chodavaram',
+    'Jollaput',
   ]);
 });
 
@@ -50,7 +51,7 @@ test('computes updated balance = opening + debit - credit accurately', () => {
   assert.equal(ledger.transactions[0].id, 't3');
 });
 
-test('computes city summaries and overall totals across all 5 cities', () => {
+test('computes city summaries and overall totals across all 6 cities', () => {
   const c1 = computeCustomerLedger(
     { id: '1', city: 'G.Madugulu', name: 'A', opening_balance: 1000 },
     [{ id: 't1', customer_id: '1', type: 'credit', amount: 400, tx_date: '2026-12-16' }],
@@ -68,6 +69,7 @@ test('computes city summaries and overall totals across all 5 cities', () => {
   assert.equal(summary.all.balanceTotal, 3100);
   assert.equal(summary.byCity['G.Madugulu'].balanceTotal, 600);
   assert.equal(summary.byCity['Chodavaram'].balanceTotal, 2500);
+  assert.equal(summary.byCity['Jollaput'].customerCount, 0);
   assert.equal(summary.byCity['Madugula'].customerCount, 0);
 });
 
@@ -161,7 +163,7 @@ test('exports CSV and multi-sheet Excel data cleanly', () => {
   const sheets = buildExcelSheetsData([c1]);
   assert.equal(sheets['Customer Balances'].length, 3); // header + 1 customer + TOTAL row
   assert.equal(sheets['Customer Balances'][2][5], 750);
-  assert.equal(sheets['City Summary'].length, 7); // header + 5 cities + GRAND TOTAL
+  assert.equal(sheets['City Summary'].length, 8); // header + 6 cities + GRAND TOTAL
   assert.equal(sheets['Transactions'].length, 2); // header + 1 transaction
 
   const xml = exportLedgerToExcelXml([c1]);
@@ -214,7 +216,7 @@ test('computes 4-week cutoff date and preserves updated balance when rolling up 
   assert.equal(after.currentBalance, 1150);
 });
 
-test('demo data seeds all 5 cities with recent transactions within 4 weeks', () => {
+test('demo data seeds all 6 cities with recent transactions within 4 weeks', () => {
   const ref = new Date('2026-12-16T12:00:00Z');
   const demo = getInitialDemoData(ref);
   const seededCities = new Set(demo.customers.map((c) => c.city));
