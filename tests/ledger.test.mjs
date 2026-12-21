@@ -4,14 +4,17 @@ import {
   CITIES,
   RETENTION_DAYS,
   buildExcelSheetsData,
+  buildWeeklyExcelSheetData,
   computeCitySummaries,
   computeCustomerLedger,
   computeRetentionRollup,
   exportLedgerToCsv,
   exportLedgerToExcelXml,
+  exportWeeklyToCsv,
   filterAndSortCustomers,
   formatMoney,
   getRetentionCutoffDate,
+  getWeekRange,
   validateCustomerInput,
   validateTransactionInput,
 } from '../src/ledger.js';
@@ -227,4 +230,64 @@ test('demo data seeds all 6 cities with recent transactions within 4 weeks', () 
   for (const tx of demo.transactions) {
     assert.equal(tx.tx_date >= cutoff, true);
   }
+});
+
+test('computes 7-day week ranges and single-sheet all-cities weekly Excel & CSV export', () => {
+  // Monday 2026-12-21
+  assert.deepEqual(getWeekRange('last7', '2026-12-21'), {
+    startDate: '2026-12-15',
+    endDate: '2026-12-21',
+  });
+  assert.deepEqual(getWeekRange('thisWeek', '2026-12-21'), {
+    startDate: '2026-12-21',
+    endDate: '2026-12-27',
+  });
+  assert.deepEqual(getWeekRange('lastWeek', '2026-12-21'), {
+    startDate: '2026-12-14',
+    endDate: '2026-12-20',
+  });
+
+  const cPaderu = computeCustomerLedger(
+    { id: 'c1', city: 'Paderu', name: 'Hill Mart', opening_balance: 1000, phone: '9000000001' },
+    [
+      // Before week (< 2026-12-15): +500 debit, -200 credit -> Week Opening = 1300
+      { id: 't1', customer_id: 'c1', type: 'debit', amount: 500, note: 'Cash', tx_date: '2026-12-10' },
+      { id: 't2', customer_id: 'c1', type: 'credit', amount: 200, note: 'Cash', tx_date: '2026-12-12' },
+      // Inside week (2026-12-15..2026-12-21): +300 debit, -400 UPI credit -> Closing = 1200
+      { id: 't3', customer_id: 'c1', type: 'debit', amount: 300, note: 'Cash', tx_date: '2026-12-16' },
+      { id: 't4', customer_id: 'c1', type: 'credit', amount: 400, note: 'UPI', tx_date: '2026-12-20' },
+    ],
+  );
+  const cJollaput = computeCustomerLedger(
+    { id: 'c2', city: 'Jollaput', name: 'Dam Store', opening_balance: 2000 },
+    [
+      { id: 't5', customer_id: 'c2', type: 'credit', amount: 500, note: 'Card', tx_date: '2026-12-18' },
+    ],
+  );
+
+  const sheets = buildWeeklyExcelSheetData([cPaderu, cJollaput], {
+    startDate: '2026-12-15',
+    endDate: '2026-12-21',
+  });
+
+  // Single sheet containing all cities
+  assert.deepEqual(Object.keys(sheets), ['Weekly Report']);
+  const rows = sheets['Weekly Report'];
+
+  const paderuSummary = rows.find((r) => r[0] === 'Paderu');
+  assert.deepEqual(paderuSummary, ['Paderu', 1, 1300, 300, 400, 1200, 0, 400, 0]);
+
+  const jollaputSummary = rows.find((r) => r[0] === 'Jollaput');
+  assert.deepEqual(jollaputSummary, ['Jollaput', 1, 2000, 0, 500, 1500, 0, 0, 500]);
+
+  const grandSummary = rows.find((r) => r[0] === 'GRAND TOTAL (ALL CITIES)');
+  assert.deepEqual(grandSummary, ['GRAND TOTAL (ALL CITIES)', 2, 3300, 300, 900, 2700, 0, 400, 500]);
+
+  const csv = exportWeeklyToCsv([cPaderu, cJollaput], {
+    startDate: '2026-12-15',
+    endDate: '2026-12-21',
+  });
+  assert.match(csv, /Route Collection Weekly Report \(All Cities\)/);
+  assert.match(csv, /Jollaput,Dam Store/);
+  assert.match(csv, /Subtotal — Paderu/);
 });

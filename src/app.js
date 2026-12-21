@@ -1,15 +1,17 @@
 import {
   CITIES,
   RETENTION_DAYS,
-  buildExcelSheetsData,
+  addDaysToIso,
+  buildWeeklyExcelSheetData,
   computeCitySummaries,
   computeCustomerLedger,
   computeRetentionRollup,
-  exportLedgerToCsv,
-  exportLedgerToExcelXml,
+  exportSheetsToExcelXml,
+  exportWeeklyToCsv,
   filterAndSortCustomers,
   formatMoney,
   getRetentionCutoffDate,
+  getWeekRange,
   roundMoney,
   validateCustomerInput,
   validateTransactionInput,
@@ -151,6 +153,14 @@ const els = {
   deleteError: document.getElementById('deleteError'),
   confirmDeleteBtn: document.getElementById('confirmDeleteBtn'),
 
+  exportModal: document.getElementById('exportModal'),
+  exportForm: document.getElementById('exportForm'),
+  exportStartDate: document.getElementById('exportStartDate'),
+  exportEndDate: document.getElementById('exportEndDate'),
+  exportError: document.getElementById('exportError'),
+  btnDownloadWeeklyCsv: document.getElementById('btnDownloadWeeklyCsv'),
+  btnDownloadWeeklyExcel: document.getElementById('btnDownloadWeeklyExcel'),
+
   pinSetupModal: document.getElementById('pinSetupModal'),
   pinSetupForm: document.getElementById('pinSetupForm'),
   pinSetupInput: document.getElementById('pinSetupInput'),
@@ -219,6 +229,7 @@ function closeAllModals() {
     els.txModal,
     els.historyModal,
     els.deleteModal,
+    els.exportModal,
     els.pinSetupModal,
   ]) {
     closeModal(m);
@@ -909,24 +920,56 @@ async function handleDeleteTransaction(txId, customerId) {
   }
 }
 
-async function handleExportExcel() {
-  const exportCustomers =
-    state.activeCity === 'All' && !state.searchQuery
-      ? state.ledgerCustomers
-      : filterAndSortCustomers(state.ledgerCustomers, {
-          city: state.activeCity,
-          query: state.searchQuery,
-          sortBy: state.sortBy,
-        });
+function openExportModal(preferFormat = 'excel') {
+  els.exportError.hidden = true;
+  applyExportPreset('last7');
 
-  if (exportCustomers.length === 0) {
-    showToast('No customer data to export.');
-    return;
+  const isCsv = preferFormat === 'csv';
+  els.btnDownloadWeeklyCsv.classList.toggle('btn-primary', isCsv);
+  els.btnDownloadWeeklyCsv.classList.toggle('btn-outline', !isCsv);
+  els.btnDownloadWeeklyExcel.classList.toggle('btn-primary', !isCsv);
+  els.btnDownloadWeeklyExcel.classList.toggle('btn-outline', isCsv);
+
+  openModal(els.exportModal);
+}
+
+function applyExportPreset(preset) {
+  const { startDate, endDate } = getWeekRange(preset, getTodayIso());
+  els.exportStartDate.value = startDate;
+  els.exportEndDate.value = endDate;
+  els.exportModal.querySelectorAll('[data-week-preset]').forEach((btn) => {
+    btn.classList.toggle('active-preset', btn.getAttribute('data-week-preset') === preset);
+  });
+}
+
+function getValidatedExportRange() {
+  els.exportError.hidden = true;
+  const startDate = els.exportStartDate.value;
+  const endDate = els.exportEndDate.value;
+  if (!startDate || !endDate) {
+    els.exportError.textContent = 'Please select both start and end dates.';
+    els.exportError.hidden = false;
+    return null;
   }
+  if (endDate < startDate) {
+    els.exportError.textContent = 'Week End date must be on or after Week Start date.';
+    els.exportError.hidden = false;
+    return null;
+  }
+  if (state.ledgerCustomers.length === 0) {
+    els.exportError.textContent = 'No customer data to export yet.';
+    els.exportError.hidden = false;
+    return null;
+  }
+  return { startDate, endDate };
+}
 
-  const fileSlug = state.activeCity === 'All' ? 'all-cities' : state.activeCity.toLowerCase();
-  const dateStr = getTodayIso();
-  const sheetsData = buildExcelSheetsData(exportCustomers);
+async function handleExportWeeklyExcel() {
+  const range = getValidatedExportRange();
+  if (!range) return;
+
+  const sheetsData = buildWeeklyExcelSheetData(state.ledgerCustomers, range);
+  const fileBase = `weekly-collection-${range.startDate}-to-${range.endDate}`;
 
   try {
     const XLSX = await import('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm');
@@ -935,20 +978,37 @@ async function handleExportExcel() {
       const ws = XLSX.utils.aoa_to_sheet(rows);
       XLSX.utils.book_append_sheet(wb, ws, sheetName.slice(0, 31));
     }
-    XLSX.writeFile(wb, `collection-ledger-${fileSlug}-${dateStr}.xlsx`);
-    showToast('Excel (.xlsx) downloaded.');
+    XLSX.writeFile(wb, `${fileBase}.xlsx`);
+    closeModal(els.exportModal);
+    showToast('Weekly Excel (.xlsx) downloaded.');
   } catch {
-    // Fallback to Excel XML (.xls) if CDN is unreachable
-    const xml = exportLedgerToExcelXml(exportCustomers);
+    const xml = exportSheetsToExcelXml(sheetsData);
     const blob = new Blob([xml], { type: 'application/vnd.ms-excel' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `collection-ledger-${fileSlug}-${dateStr}.xls`;
+    a.download = `${fileBase}.xls`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast('Excel (.xls) downloaded.');
+    closeModal(els.exportModal);
+    showToast('Weekly Excel (.xls) downloaded.');
   }
+}
+
+function handleExportWeeklyCsv() {
+  const range = getValidatedExportRange();
+  if (!range) return;
+
+  const csv = exportWeeklyToCsv(state.ledgerCustomers, range);
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `weekly-collection-${range.startDate}-to-${range.endDate}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+  closeModal(els.exportModal);
+  showToast('Weekly CSV downloaded.');
 }
 
 // --- Event Listeners ---
@@ -1125,23 +1185,37 @@ function bindEvents() {
 
   // Topbar actions
   els.btnRefresh.addEventListener('click', () => refreshLedger());
-  els.btnExportExcel.addEventListener('click', () => handleExportExcel());
-  els.btnExportCsv.addEventListener('click', () => {
-    const visible = filterAndSortCustomers(state.ledgerCustomers, {
-      city: state.activeCity,
-      query: state.searchQuery,
-      sortBy: state.sortBy,
+  els.btnExportExcel.addEventListener('click', () => openExportModal('excel'));
+  els.btnExportCsv.addEventListener('click', () => openExportModal('csv'));
+
+  // Weekly Export Modal
+  els.exportModal.querySelectorAll('[data-week-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyExportPreset(btn.getAttribute('data-week-preset'));
     });
-    const csv = exportLedgerToCsv(visible);
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `collection-ledger-${state.activeCity.toLowerCase()}-${getTodayIso()}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast('CSV exported.');
   });
+
+  els.exportStartDate.addEventListener('change', () => {
+    if (els.exportStartDate.value) {
+      els.exportEndDate.value = addDaysToIso(els.exportStartDate.value, 6);
+    }
+    els.exportModal.querySelectorAll('[data-week-preset]').forEach((btn) => {
+      btn.classList.remove('active-preset');
+    });
+  });
+
+  els.exportEndDate.addEventListener('change', () => {
+    els.exportModal.querySelectorAll('[data-week-preset]').forEach((btn) => {
+      btn.classList.remove('active-preset');
+    });
+  });
+
+  els.exportForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    handleExportWeeklyExcel();
+  });
+
+  els.btnDownloadWeeklyCsv.addEventListener('click', () => handleExportWeeklyCsv());
 
   els.btnCloudSettings.addEventListener('click', () => {
     prefillCloudSetupForm();

@@ -430,6 +430,52 @@
       </div>
     </div>
 
+    <!-- Modal: Export Weekly Report (Excel / CSV, All Cities in 1 Sheet) -->
+    <div class="modal-backdrop" id="exportModal" hidden>
+      <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="exportModalTitle">
+        <div class="modal-header">
+          <h3 id="exportModalTitle">Export Weekly Report</h3>
+          <button type="button" class="icon-close" data-close-modal="exportModal" aria-label="Close">×</button>
+        </div>
+        <form id="exportForm" class="stack-form">
+          <p class="muted">
+            Exports <strong>all 6 cities</strong> together on <strong>one sheet</strong> for the selected 7-day week span.
+          </p>
+          <div class="week-presets" role="group" aria-label="Week Presets">
+            <button type="button" class="btn btn-xs btn-outline active-preset" data-week-preset="last7">
+              Last 7 Days
+            </button>
+            <button type="button" class="btn btn-xs btn-outline" data-week-preset="thisWeek">
+              This Week
+            </button>
+            <button type="button" class="btn btn-xs btn-outline" data-week-preset="lastWeek">
+              Last Week
+            </button>
+          </div>
+          <div class="two-col">
+            <label class="field">
+              <span>Week Start</span>
+              <input type="date" id="exportStartDate" required />
+            </label>
+            <label class="field">
+              <span>Week End</span>
+              <input type="date" id="exportEndDate" required />
+            </label>
+          </div>
+          <p class="form-error" id="exportError" hidden></p>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-ghost" data-close-modal="exportModal">Cancel</button>
+            <button type="button" class="btn btn-outline" id="btnDownloadWeeklyCsv">
+              Download CSV
+            </button>
+            <button type="submit" class="btn btn-primary" id="btnDownloadWeeklyExcel">
+              Download Excel (.xlsx)
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
     <!-- Modal: PIN Lock Setup -->
     <div class="modal-backdrop" id="pinSetupModal" hidden>
       <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="pinSetupTitle">

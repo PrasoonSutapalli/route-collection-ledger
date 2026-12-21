@@ -891,6 +891,18 @@ body {
   color: #ffffff;
 }
 
+.week-presets {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.week-presets .active-preset {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+
 .balance-preview {
   display: flex;
   justify-content: space-between;

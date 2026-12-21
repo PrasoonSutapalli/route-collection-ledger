@@ -259,6 +259,22 @@ export function validateTransactionInput({ type, amount, txDate }) {
 }
 
 /**
+ * Convert a 2D array of cells to a formula-injection-safe CSV string.
+ */
+export function rowsToCsv(rows = []) {
+  const escapeCsvCell = (val) => {
+    const str = String(val ?? '');
+    const formulaSafe = /^[=+\-@]/.test(str) ? `'${str}` : str;
+    if (/[",\n\r]/.test(formulaSafe)) {
+      return `"${formulaSafe.replace(/"/g, '""')}"`;
+    }
+    return formulaSafe;
+  };
+
+  return rows.map((row) => row.map(escapeCsvCell).join(',')).join('\r\n');
+}
+
+/**
  * Export ledger rows to a safe CSV string.
  */
 export function exportLedgerToCsv(ledgerCustomers = []) {
@@ -273,31 +289,30 @@ export function exportLedgerToCsv(ledgerCustomers = []) {
     'Notes',
   ];
 
-  const escapeCsvCell = (val) => {
-    const str = String(val ?? '');
-    const formulaSafe = /^[=+\-@]/.test(str) ? `'${str}` : str;
-    if (/[",\n\r]/.test(formulaSafe)) {
-      return `"${formulaSafe.replace(/"/g, '""')}"`;
-    }
-    return formulaSafe;
-  };
+  const rows = ledgerCustomers.map((c) => [
+    c.city,
+    c.name,
+    roundMoney(c.openingBalance).toFixed(2),
+    roundMoney(c.debitTotal).toFixed(2),
+    roundMoney(c.creditTotal).toFixed(2),
+    roundMoney(c.currentBalance).toFixed(2),
+    c.phone || '',
+    c.notes || '',
+  ]);
 
-  const rows = ledgerCustomers.map((c) =>
-    [
-      c.city,
-      c.name,
-      roundMoney(c.openingBalance).toFixed(2),
-      roundMoney(c.debitTotal).toFixed(2),
-      roundMoney(c.creditTotal).toFixed(2),
-      roundMoney(c.currentBalance).toFixed(2),
-      c.phone || '',
-      c.notes || '',
-    ]
-      .map(escapeCsvCell)
-      .join(','),
+  return rowsToCsv([headers, ...rows]);
+}
+
+/**
+ * Export the single-sheet all-cities weekly report as CSV.
+ */
+export function exportWeeklyToCsv(ledgerCustomers = [], { startDate, endDate }) {
+  const sheets = buildWeeklyExcelSheetData(ledgerCustomers, { startDate, endDate });
+  const rows = sheets['Weekly Report'] || [];
+  const formatted = rows.map((row) =>
+    row.map((cell) => (typeof cell === 'number' && !Number.isInteger(cell) ? cell.toFixed(2) : cell)),
   );
-
-  return [headers.join(','), ...rows].join('\r\n');
+  return rowsToCsv(formatted);
 }
 
 /**
@@ -398,10 +413,279 @@ export function buildExcelSheetsData(ledgerCustomers = []) {
 }
 
 /**
- * Fallback pure-JS SpreadsheetML (.xls) generator if XLSX CDN is unavailable.
+ * Add (or subtract) days on a YYYY-MM-DD date string using UTC.
  */
-export function exportLedgerToExcelXml(ledgerCustomers = []) {
-  const sheets = buildExcelSheetsData(ledgerCustomers);
+export function addDaysToIso(isoDate, days) {
+  const d = new Date(`${isoDate}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Compute 7-day week start/end YYYY-MM-DD bounds for 'last7', 'thisWeek', or 'lastWeek'.
+ */
+export function getWeekRange(preset = 'last7', referenceDate = new Date()) {
+  const todayIso =
+    referenceDate instanceof Date
+      ? referenceDate.toISOString().slice(0, 10)
+      : String(referenceDate).slice(0, 10);
+
+  if (preset === 'thisWeek' || preset === 'lastWeek') {
+    const d = new Date(`${todayIso}T00:00:00Z`);
+    const offsetFromMonday = (d.getUTCDay() + 6) % 7;
+    const thisMonday = addDaysToIso(todayIso, -offsetFromMonday);
+    const startDate = preset === 'lastWeek' ? addDaysToIso(thisMonday, -7) : thisMonday;
+    return {
+      startDate,
+      endDate: addDaysToIso(startDate, 6),
+    };
+  }
+
+  return {
+    startDate: addDaysToIso(todayIso, -6),
+    endDate: todayIso,
+  };
+}
+
+/**
+ * Build a single worksheet ('Weekly Report') covering all 6 cities for a 7-day week span.
+ */
+export function buildWeeklyExcelSheetData(
+  ledgerCustomers = [],
+  { startDate, endDate },
+) {
+  const rows = [
+    ['Route Collection Weekly Report (All Cities)'],
+    [`Week Span: ${startDate} to ${endDate}`],
+    [],
+    [
+      'CITY SUMMARY',
+      'Customers',
+      'Week Opening Bal',
+      'Week Debit (+)',
+      'Week Credit (-)',
+      'Closing Balance',
+      'Collected Cash',
+      'Collected UPI',
+      'Collected Card',
+    ],
+  ];
+
+  const customerEntriesByCity = new Map(CITIES.map((city) => [city, []]));
+  const cityTotals = new Map(
+    CITIES.map((city) => [
+      city,
+      {
+        customers: 0,
+        weekOpening: 0,
+        weekDebit: 0,
+        weekCredit: 0,
+        weekClosing: 0,
+        cash: 0,
+        upi: 0,
+        card: 0,
+      },
+    ]),
+  );
+
+  const weeklyTxs = [];
+
+  for (const cust of ledgerCustomers) {
+    const baseOpening = roundMoney(cust.openingBalance);
+    let beforeDebit = 0;
+    let beforeCredit = 0;
+    let weekDebit = 0;
+    let weekCredit = 0;
+    let cash = 0;
+    let upi = 0;
+    let card = 0;
+
+    for (const tx of cust.transactions || []) {
+      const txDate = String(tx.tx_date || '');
+      const amt = roundMoney(tx.amount);
+      if (txDate < startDate) {
+        if (tx.type === 'debit') beforeDebit = roundMoney(beforeDebit + amt);
+        else if (tx.type === 'credit') beforeCredit = roundMoney(beforeCredit + amt);
+      } else if (txDate <= endDate) {
+        if (tx.type === 'debit') {
+          weekDebit = roundMoney(weekDebit + amt);
+        } else if (tx.type === 'credit') {
+          weekCredit = roundMoney(weekCredit + amt);
+          const method = String(tx.note || '').trim().toLowerCase();
+          if (method === 'cash') cash = roundMoney(cash + amt);
+          else if (method === 'upi') upi = roundMoney(upi + amt);
+          else if (method === 'card') card = roundMoney(card + amt);
+        }
+        weeklyTxs.push({
+          txDate,
+          city: cust.city,
+          customerName: cust.name,
+          type: tx.type === 'debit' ? 'Debit (+)' : 'Credit (-)',
+          amount: amt,
+          method: tx.note || '',
+        });
+      }
+    }
+
+    const weekOpening = roundMoney(baseOpening + beforeDebit - beforeCredit);
+    const weekClosing = roundMoney(weekOpening + weekDebit - weekCredit);
+
+    const entry = {
+      city: cust.city,
+      name: cust.name,
+      weekOpening,
+      weekDebit,
+      weekCredit,
+      weekClosing,
+      cash,
+      upi,
+      card,
+      phone: cust.phone || '',
+    };
+
+    if (customerEntriesByCity.has(cust.city)) {
+      customerEntriesByCity.get(cust.city).push(entry);
+      const t = cityTotals.get(cust.city);
+      t.customers += 1;
+      t.weekOpening = roundMoney(t.weekOpening + weekOpening);
+      t.weekDebit = roundMoney(t.weekDebit + weekDebit);
+      t.weekCredit = roundMoney(t.weekCredit + weekCredit);
+      t.weekClosing = roundMoney(t.weekClosing + weekClosing);
+      t.cash = roundMoney(t.cash + cash);
+      t.upi = roundMoney(t.upi + upi);
+      t.card = roundMoney(t.card + card);
+    }
+  }
+
+  const grand = {
+    customers: 0,
+    weekOpening: 0,
+    weekDebit: 0,
+    weekCredit: 0,
+    weekClosing: 0,
+    cash: 0,
+    upi: 0,
+    card: 0,
+  };
+
+  for (const city of CITIES) {
+    const t = cityTotals.get(city);
+    rows.push([
+      city,
+      t.customers,
+      t.weekOpening,
+      t.weekDebit,
+      t.weekCredit,
+      t.weekClosing,
+      t.cash,
+      t.upi,
+      t.card,
+    ]);
+    grand.customers += t.customers;
+    grand.weekOpening = roundMoney(grand.weekOpening + t.weekOpening);
+    grand.weekDebit = roundMoney(grand.weekDebit + t.weekDebit);
+    grand.weekCredit = roundMoney(grand.weekCredit + t.weekCredit);
+    grand.weekClosing = roundMoney(grand.weekClosing + t.weekClosing);
+    grand.cash = roundMoney(grand.cash + t.cash);
+    grand.upi = roundMoney(grand.upi + t.upi);
+    grand.card = roundMoney(grand.card + t.card);
+  }
+
+  rows.push([
+    'GRAND TOTAL (ALL CITIES)',
+    grand.customers,
+    grand.weekOpening,
+    grand.weekDebit,
+    grand.weekCredit,
+    grand.weekClosing,
+    grand.cash,
+    grand.upi,
+    grand.card,
+  ]);
+
+  rows.push([]);
+  rows.push([
+    'ALL CUSTOMERS (WEEKLY LEDGER)',
+    'Customer Name',
+    'Week Opening Bal',
+    'Week Debit (+)',
+    'Week Credit (-)',
+    'Closing Balance',
+    'Collected Cash',
+    'Collected UPI',
+    'Collected Card',
+    'Phone',
+  ]);
+
+  for (const city of CITIES) {
+    const entries = [...customerEntriesByCity.get(city)].sort((a, b) =>
+      a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }),
+    );
+    if (entries.length === 0) continue;
+
+    for (const e of entries) {
+      rows.push([
+        e.city,
+        e.name,
+        e.weekOpening,
+        e.weekDebit,
+        e.weekCredit,
+        e.weekClosing,
+        e.cash,
+        e.upi,
+        e.card,
+        e.phone,
+      ]);
+    }
+
+    const t = cityTotals.get(city);
+    rows.push([
+      `Subtotal — ${city}`,
+      `${t.customers} Customer(s)`,
+      t.weekOpening,
+      t.weekDebit,
+      t.weekCredit,
+      t.weekClosing,
+      t.cash,
+      t.upi,
+      t.card,
+      '',
+    ]);
+  }
+
+  rows.push([
+    'GRAND TOTAL',
+    `${grand.customers} Customer(s)`,
+    grand.weekOpening,
+    grand.weekDebit,
+    grand.weekCredit,
+    grand.weekClosing,
+    grand.cash,
+    grand.upi,
+    grand.card,
+    '',
+  ]);
+
+  weeklyTxs.sort((a, b) => String(b.txDate).localeCompare(String(a.txDate)));
+  rows.push([]);
+  rows.push(['WEEKLY TRANSACTIONS', 'City', 'Customer Name', 'Type', 'Amount', 'Payment Method']);
+  if (weeklyTxs.length === 0) {
+    rows.push(['No transactions in selected week', '', '', '', '', '']);
+  } else {
+    for (const tx of weeklyTxs) {
+      rows.push([tx.txDate, tx.city, tx.customerName, tx.type, tx.amount, tx.method]);
+    }
+  }
+
+  return {
+    'Weekly Report': rows,
+  };
+}
+
+/**
+ * Fallback pure-JS SpreadsheetML (.xls) generator for any sheet-map.
+ */
+export function exportSheetsToExcelXml(sheets) {
   const escXml = (v) =>
     String(v ?? '')
       .replace(/&/g, '&amp;')
@@ -437,5 +721,12 @@ export function exportLedgerToExcelXml(ledgerCustomers = []) {
     worksheets +
     '</Workbook>'
   );
+}
+
+/**
+ * Legacy helper kept for compatibility.
+ */
+export function exportLedgerToExcelXml(ledgerCustomers = []) {
+  return exportSheetsToExcelXml(buildExcelSheetsData(ledgerCustomers));
 }
 
