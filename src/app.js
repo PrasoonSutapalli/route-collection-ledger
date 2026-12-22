@@ -16,6 +16,7 @@ import {
   getWeekRange,
   roundMoney,
   validateCityName,
+  validateCityRemoval,
   validateCustomerIdTemplate,
   validateCustomerInput,
   validateTransactionInput,
@@ -26,6 +27,7 @@ import {
   createCityRecord,
   createCustomerRecord,
   createTransactionRecord,
+  deleteCityRecord,
   deleteCustomerRecord,
   deleteTransactionRecord,
   fetchAllLedgerData,
@@ -1191,7 +1193,44 @@ function renderCitiesManageList() {
       }
     });
 
-    row.append(input, saveBtn);
+    const removeBtn = makeActionBtn('Remove', 'btn btn-xs btn-danger-soft', async () => {
+      els.cityManageError.hidden = true;
+      const check = validateCityRemoval(cityObj.name, state.cities, state.customers);
+      if (!check.valid) {
+        els.cityManageError.textContent = check.error;
+        els.cityManageError.hidden = false;
+        return;
+      }
+
+      saveBtn.disabled = true;
+      removeBtn.disabled = true;
+      setSyncState(true, 'Removing...');
+      try {
+        if (state.mode === 'demo') {
+          state.cities = state.cities.filter((c) => c.id !== cityObj.id);
+          saveCurrentDemoState();
+        } else {
+          await deleteCityRecord(cityObj.id);
+          state.cities = state.cities.filter((c) => c.id !== cityObj.id);
+        }
+        if (state.activeCity === cityObj.name) {
+          state.activeCity = 'All';
+        }
+        recomputeAndRender();
+        renderCitiesManageList();
+        setSyncState(false, state.mode === 'demo' ? 'Prototype Mode' : 'Cloud Synced');
+        showToast(`Removed city "${cityObj.name}".`);
+      } catch (err) {
+        setSyncState(true, 'Sync Error');
+        els.cityManageError.textContent = err.message || 'Could not remove city.';
+        els.cityManageError.hidden = false;
+      } finally {
+        saveBtn.disabled = false;
+        removeBtn.disabled = false;
+      }
+    });
+
+    row.append(input, saveBtn, removeBtn);
     els.citiesManageList.appendChild(row);
   }
 }

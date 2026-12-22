@@ -17,6 +17,7 @@ import {
   getRetentionCutoffDate,
   getWeekRange,
   validateCityName,
+  validateCityRemoval,
   validateCustomerId,
   validateCustomerIdTemplate,
   validateCustomerInput,
@@ -339,4 +340,31 @@ test('enforces 4-char customer ID rules and generates IDs from user template', (
   assert.equal(generateNextCustomerId('C0##', 'Paderu', existing), 'C003');
   assert.equal(generateNextCustomerId('#0##', 'Paderu', existing), 'P002');
   assert.equal(generateNextCustomerId('AB##', 'Madugula', existing), 'AB01');
+});
+
+test('sorts customers by customer_id with missing IDs placed last', () => {
+  const list = [
+    computeCustomerLedger({ id: '1', city: 'Paderu', customer_code: 'P002', name: 'Zed', opening_balance: 100 }, []),
+    computeCustomerLedger({ id: '2', city: 'Paderu', customer_code: '', name: 'No ID', opening_balance: 100 }, []),
+    computeCustomerLedger({ id: '3', city: 'Paderu', customer_code: 'C010', name: 'Ten', opening_balance: 100 }, []),
+    computeCustomerLedger({ id: '4', city: 'Paderu', customer_code: 'C002', name: 'Two', opening_balance: 100 }, []),
+  ];
+
+  const sorted = filterAndSortCustomers(list, { sortBy: 'customer_id' });
+  assert.deepEqual(
+    sorted.map((c) => c.name),
+    ['Two', 'Ten', 'Zed', 'No ID'],
+  );
+});
+
+test('validates city removal against last city and assigned customers', () => {
+  const cities = [
+    { id: '1', name: 'Paderu' },
+    { id: '2', name: 'Jollaput' },
+  ];
+  const customers = [{ id: 'c1', city: 'Paderu', name: 'Hill Mart' }];
+
+  assert.equal(validateCityRemoval('Paderu', cities, customers).valid, false);
+  assert.equal(validateCityRemoval('Jollaput', cities, customers).valid, true);
+  assert.equal(validateCityRemoval('Paderu', [{ id: '1', name: 'Paderu' }], []).valid, false);
 });

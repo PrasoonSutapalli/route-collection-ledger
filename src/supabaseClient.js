@@ -127,6 +127,12 @@ export async function renameCityRecord(cityId, newName) {
   return data;
 }
 
+export async function deleteCityRecord(cityId) {
+  ensureClient();
+  const { error } = await supabase.from('cities').delete().eq('id', cityId);
+  if (error) throw error;
+}
+
 export async function saveCustomerIdTemplate(userId, template) {
   ensureClient();
   const { data, error } = await supabase

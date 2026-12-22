@@ -182,6 +182,19 @@ export function filterAndSortCustomers(
   });
 
   return [...filtered].sort((a, b) => {
+    if (sortBy === 'customer_id') {
+      const codeA = String(a.customer_code || '').trim();
+      const codeB = String(b.customer_code || '').trim();
+      if (!codeA && !codeB) {
+        return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+      }
+      if (!codeA) return 1;
+      if (!codeB) return -1;
+      return (
+        codeA.localeCompare(codeB, undefined, { numeric: true, sensitivity: 'base' }) ||
+        a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+      );
+    }
     if (sortBy === 'balance_desc') {
       return b.currentBalance - a.currentBalance || a.name.localeCompare(b.name);
     }
@@ -195,6 +208,23 @@ export function filterAndSortCustomers(
     }
     return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
   });
+}
+
+/**
+ * Validate whether a city can be safely removed.
+ */
+export function validateCityRemoval(cityName, existingCities = [], customers = []) {
+  if (existingCities.length <= 1) {
+    return { valid: false, error: 'At least one collection city is required.' };
+  }
+  const assignedCount = customers.filter((c) => c.city === cityName).length;
+  if (assignedCount > 0) {
+    return {
+      valid: false,
+      error: `Cannot remove "${cityName}" because ${assignedCount} customer(s) are assigned to it. Move or remove them first.`,
+    };
+  }
+  return { valid: true };
 }
 
 /**
