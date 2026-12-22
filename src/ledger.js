@@ -163,6 +163,24 @@ export function computeCitySummaries(ledgerCustomers = [], cities = DEFAULT_CITI
 }
 
 /**
+ * Compare two customers by 4-char Customer ID (numeric-aware, missing IDs last),
+ * falling back to customer name.
+ */
+function compareCustomerIds(codeA, codeB, nameA = '', nameB = '') {
+  const a = String(codeA || '').trim();
+  const b = String(codeB || '').trim();
+  if (!a && !b) {
+    return String(nameA).localeCompare(String(nameB), undefined, { sensitivity: 'base' });
+  }
+  if (!a) return 1;
+  if (!b) return -1;
+  return (
+    a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }) ||
+    String(nameA).localeCompare(String(nameB), undefined, { sensitivity: 'base' })
+  );
+}
+
+/**
  * Filter and sort ledger customers by city, search query, and sort option.
  */
 export function filterAndSortCustomers(
@@ -183,17 +201,7 @@ export function filterAndSortCustomers(
 
   return [...filtered].sort((a, b) => {
     if (sortBy === 'customer_id') {
-      const codeA = String(a.customer_code || '').trim();
-      const codeB = String(b.customer_code || '').trim();
-      if (!codeA && !codeB) {
-        return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
-      }
-      if (!codeA) return 1;
-      if (!codeB) return -1;
-      return (
-        codeA.localeCompare(codeB, undefined, { numeric: true, sensitivity: 'base' }) ||
-        a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
-      );
+      return compareCustomerIds(a.customer_code, b.customer_code, a.name, b.name);
     }
     if (sortBy === 'balance_desc') {
       return b.currentBalance - a.currentBalance || a.name.localeCompare(b.name);
@@ -456,6 +464,9 @@ export function rowsToCsv(rows = []) {
  * Export ledger rows to a safe CSV string.
  */
 export function exportLedgerToCsv(ledgerCustomers = []) {
+  const sortedCustomers = [...ledgerCustomers].sort((a, b) =>
+    compareCustomerIds(a.customer_code, b.customer_code, a.name, b.name),
+  );
   const headers = [
     'Customer ID',
     'City',
@@ -468,7 +479,7 @@ export function exportLedgerToCsv(ledgerCustomers = []) {
     'Notes',
   ];
 
-  const rows = ledgerCustomers.map((c) => [
+  const rows = sortedCustomers.map((c) => [
     c.customer_code || '',
     c.city,
     c.name,
@@ -503,7 +514,10 @@ export function exportWeeklyToCsv(
  * Build structured sheet arrays (AOA) for multi-sheet Excel export.
  */
 export function buildExcelSheetsData(ledgerCustomers = [], cities = DEFAULT_CITIES) {
-  const summaries = computeCitySummaries(ledgerCustomers, cities);
+  const sortedCustomers = [...ledgerCustomers].sort((a, b) =>
+    compareCustomerIds(a.customer_code, b.customer_code, a.name, b.name),
+  );
+  const summaries = computeCitySummaries(sortedCustomers, cities);
   const activeCities = Object.keys(summaries.byCity);
 
   const customerRows = [
@@ -518,7 +532,7 @@ export function buildExcelSheetsData(ledgerCustomers = [], cities = DEFAULT_CITI
       'Phone',
       'Notes',
     ],
-    ...ledgerCustomers.map((c) => [
+    ...sortedCustomers.map((c) => [
       c.customer_code || '',
       c.city,
       c.name,
@@ -818,7 +832,7 @@ export function buildWeeklyExcelSheetData(
 
   for (const city of activeCities) {
     const entries = [...customerEntriesByCity.get(city)].sort((a, b) =>
-      a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }),
+      compareCustomerIds(a.customerCode, b.customerCode, a.name, b.name),
     );
     if (entries.length === 0) continue;
 

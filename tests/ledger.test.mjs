@@ -368,3 +368,33 @@ test('validates city removal against last city and assigned customers', () => {
   assert.equal(validateCityRemoval('Jollaput', cities, customers).valid, true);
   assert.equal(validateCityRemoval('Paderu', [{ id: '1', name: 'Paderu' }], []).valid, false);
 });
+
+test('exports weekly Excel and CSV rows sorted by Customer ID within each city', () => {
+  const c1 = computeCustomerLedger(
+    { id: '1', city: 'Paderu', customer_code: 'P010', name: 'Alpha Store', opening_balance: 500 },
+    [],
+  );
+  const c2 = computeCustomerLedger(
+    { id: '2', city: 'Paderu', customer_code: 'P002', name: 'Zeta Store', opening_balance: 700 },
+    [],
+  );
+  const c3 = computeCustomerLedger(
+    { id: '3', city: 'Paderu', customer_code: '', name: 'Beta Store', opening_balance: 300 },
+    [],
+  );
+
+  const sheets = buildWeeklyExcelSheetData([c1, c2, c3], {
+    startDate: '2026-12-15',
+    endDate: '2026-12-21',
+  });
+  const rows = sheets['Weekly Report'];
+  const paderuRows = rows.filter((r) => r[0] === 'Paderu' && typeof r[1] === 'string' && r[2] !== undefined && r.length === 11);
+  assert.deepEqual(
+    paderuRows.map((r) => [r[1], r[2]]),
+    [
+      ['P002', 'Zeta Store'],
+      ['P010', 'Alpha Store'],
+      ['', 'Beta Store'],
+    ],
+  );
+});
