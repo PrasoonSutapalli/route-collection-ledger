@@ -3,7 +3,9 @@
  * Allows previewing all features via the live URL before connecting Supabase.
  */
 
-const DEMO_STORAGE_KEY = 'route_ledger_demo_store_v1';
+import { DEFAULT_CITIES, DEFAULT_ID_TEMPLATE } from './ledger.js';
+
+const DEMO_STORAGE_KEY = 'route_ledger_demo_store_v2';
 
 function isoDaysAgo(referenceDate, daysAgo) {
   const d = new Date(referenceDate.getTime());
@@ -12,13 +14,20 @@ function isoDaysAgo(referenceDate, daysAgo) {
 }
 
 /**
- * Generate realistic sample customers and recent (<4 weeks) transactions across all 6 cities.
+ * Generate realistic sample customers and recent (<4 weeks) transactions across all default cities.
  */
 export function getInitialDemoData(referenceDate = new Date()) {
   const nowIso = referenceDate.toISOString();
+  const cities = DEFAULT_CITIES.map((name, idx) => ({
+    id: `demo-city-${idx + 1}`,
+    name,
+    sort_order: idx,
+  }));
+
   const customers = [
     {
       id: 'demo-c1',
+      customer_code: 'C001',
       city: 'G.Madugulu',
       name: 'Sri Sai Kirana & General',
       opening_balance: 4500,
@@ -29,6 +38,7 @@ export function getInitialDemoData(referenceDate = new Date()) {
     },
     {
       id: 'demo-c2',
+      customer_code: 'C002',
       city: 'Paderu',
       name: 'Araku Valley Traders',
       opening_balance: 8200,
@@ -39,6 +49,7 @@ export function getInitialDemoData(referenceDate = new Date()) {
     },
     {
       id: 'demo-c3',
+      customer_code: 'C003',
       city: 'Paderu',
       name: 'Venkateswara Mart',
       opening_balance: 3000,
@@ -49,6 +60,7 @@ export function getInitialDemoData(referenceDate = new Date()) {
     },
     {
       id: 'demo-c4',
+      customer_code: 'C004',
       city: 'Madugula',
       name: 'Lakshmi Narasimha Enterprises',
       opening_balance: 6000,
@@ -59,6 +71,7 @@ export function getInitialDemoData(referenceDate = new Date()) {
     },
     {
       id: 'demo-c5',
+      customer_code: 'C005',
       city: 'Kothakota',
       name: 'Surya Super Bazaar',
       opening_balance: 2750,
@@ -69,6 +82,7 @@ export function getInitialDemoData(referenceDate = new Date()) {
     },
     {
       id: 'demo-c6',
+      customer_code: 'C006',
       city: 'Chodavaram',
       name: 'Annapurna Provision Store',
       opening_balance: 5400,
@@ -79,6 +93,7 @@ export function getInitialDemoData(referenceDate = new Date()) {
     },
     {
       id: 'demo-c7',
+      customer_code: 'C007',
       city: 'Jollaput',
       name: 'Godavari Hill Agencies',
       opening_balance: 3800,
@@ -146,7 +161,12 @@ export function getInitialDemoData(referenceDate = new Date()) {
     },
   ];
 
-  return { customers, transactions };
+  return {
+    cities,
+    idTemplate: DEFAULT_ID_TEMPLATE,
+    customers,
+    transactions,
+  };
 }
 
 export function loadDemoStore() {
@@ -156,7 +176,14 @@ export function loadDemoStore() {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed.customers) && Array.isArray(parsed.transactions)) {
-        return parsed;
+        return {
+          cities: Array.isArray(parsed.cities)
+            ? parsed.cities
+            : DEFAULT_CITIES.map((name, idx) => ({ id: `demo-city-${idx + 1}`, name, sort_order: idx })),
+          idTemplate: parsed.idTemplate || DEFAULT_ID_TEMPLATE,
+          customers: parsed.customers,
+          transactions: parsed.transactions,
+        };
       }
     }
   } catch {

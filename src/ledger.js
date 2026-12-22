@@ -2,7 +2,7 @@
  * Pure ledger calculations, validation, filtering, and CSV export helpers.
  */
 
-export const CITIES = [
+export const DEFAULT_CITIES = [
   'G.Madugulu',
   'Paderu',
   'Madugula',
@@ -10,6 +10,11 @@ export const CITIES = [
   'Chodavaram',
   'Jollaput',
 ];
+
+export const CITIES = DEFAULT_CITIES;
+export const DEFAULT_ID_TEMPLATE = 'C0##';
+export const CUSTOMER_ID_REGEX = /^[A-Z][A-Z0-9][0-9]{2}$/;
+export const ID_TEMPLATE_REGEX = /^[A-Z#][A-Z0-9#][0-9#]{2}$/;
 
 export const RETENTION_DAYS = 28;
 
@@ -113,7 +118,7 @@ export function computeCustomerLedger(customer, allTransactions = []) {
 /**
  * Compute per-city and overall totals from ledger customer records.
  */
-export function computeCitySummaries(ledgerCustomers = []) {
+export function computeCitySummaries(ledgerCustomers = [], cities = DEFAULT_CITIES) {
   const initBucket = (city) => ({
     city,
     customerCount: 0,
@@ -124,12 +129,15 @@ export function computeCitySummaries(ledgerCustomers = []) {
   });
 
   const byCity = {};
-  for (const city of CITIES) {
+  for (const city of cities) {
     byCity[city] = initBucket(city);
   }
   const all = initBucket('All');
 
   for (const cust of ledgerCustomers) {
+    if (!byCity[cust.city] && cust.city) {
+      byCity[cust.city] = initBucket(cust.city);
+    }
     const bucket = byCity[cust.city];
     const opening = roundMoney(cust.openingBalance);
     const debit = roundMoney(cust.debitTotal);
@@ -166,7 +174,7 @@ export function filterAndSortCustomers(
   const filtered = ledgerCustomers.filter((cust) => {
     if (city !== 'All' && cust.city !== city) return false;
     if (!normalizedQuery) return true;
-    const haystack = [cust.name, cust.city, cust.phone, cust.notes]
+    const haystack = [cust.customer_code, cust.name, cust.city, cust.phone, cust.notes]
       .filter(Boolean)
       .join(' ')
       .toLowerCase();
@@ -190,23 +198,162 @@ export function filterAndSortCustomers(
 }
 
 /**
+ * Validate a city name (non-empty and unique case-insensitively).
+ */
+export function validateCityName(name, existingCities = [], ignoreCityId = null) {
+  const cleanName = String(name || '').trim();
+  if (!cleanName) {
+    return { valid: false, error: 'City name is required.' };
+  }
+  const duplicate = existingCities.find((entry) => {
+    const entryId = typeof entry === 'string' ? entry : entry.id;
+    const entryName = typeof entry === 'string' ? entry : entry.name;
+    return (
+      entryId !== ignoreCityId &&
+      String(entryName || '').trim().toLowerCase() === cleanName.toLowerCase()
+    );
+  });
+  if (duplicate) {
+    return { valid: false, error: `"${cleanName}" already exists.` };
+  }
+  return { valid: true, name: cleanName };
+}
+
+/**
+ * Validate a 4-character Customer ID:
+ * Pos 1 = letter (A-Z), Pos 2 = alphanumeric (A-Z/0-9), Pos 3 & 4 = numeric digits (0-9).
+ */
+export function validateCustomerId(code, existingCustomers = [], ignoreCustomerId = null) {
+  const normalized = String(code || '').trim().toUpperCase();
+  if (normalized.length !== 4) {
+    return { valid: false, error: 'Customer ID must be exactly 4 characters (e.g. C001).' };
+  }
+  if (!CUSTOMER_ID_REGEX.test(normalized)) {
+    return {
+      valid: false,
+      error:
+        'Customer ID format: 1st = Letter (A-Z), 2nd = Alphanumeric (A-Z/0-9), 3rd & 4th = Digits (0-9).',
+    };
+  }
+  const dup = existingCustomers.find(
+    (c) =>
+      c.id !== ignoreCustomerId &&
+      String(c.customer_code || '').trim().toUpperCase() === normalized,
+  );
+  if (dup) {
+    return {
+      valid: false,
+      error: `Customer ID "${normalized}" is already assigned to ${dup.name}.`,
+    };
+  }
+  return { valid: true, code: normalized };
+}
+
+/**
+ * Validate a 4-character Customer ID template using '#' for auto-generated positions.
+ */
+export function validateCustomerIdTemplate(template) {
+  const normalized = String(template || '').trim().toUpperCase();
+  if (normalized.length !== 4) {
+    return { valid: false, error: 'Template must be exactly 4 characters (e.g. C0## or #0##).' };
+  }
+  if (!ID_TEMPLATE_REGEX.test(normalized)) {
+    return {
+      valid: false,
+      error:
+        'Template rules: Pos 1 = A-Z or #, Pos 2 = A-Z/0-9 or #, Pos 3 & 4 = 0-9 or #.',
+    };
+  }
+  return { valid: true, template: normalized };
+}
+
+/**
+ * Generate the next unused 4-char Customer ID from a template and city.
+ */
+export function generateNextCustomerId(
+  template = DEFAULT_ID_TEMPLATE,
+  city = '',
+  existingCustomers = [],
+  ignoreCustomerId = null,
+) {
+  const check = validateCustomerIdTemplate(template);
+  const tpl = check.valid ? check.template : DEFAULT_ID_TEMPLATE;
+
+  const used = new Set(
+    existingCustomers
+      .filter((c) => c.id !== ignoreCustomerId && c.customer_code)
+      .map((c) => String(c.customer_code).trim().toUpperCase()),
+  );
+
+  const cityLetterMatch = String(city || '').toUpperCase().match(/[A-Z]/);
+  const cityLetter = cityLetterMatch ? cityLetterMatch[0] : 'C';
+
+  const pos0Pool = tpl[0] === '#' ? [cityLetter] : [tpl[0]];
+  const pos1Pool =
+    tpl[1] === '#'
+      ? [...'0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ']
+      : [tpl[1]];
+  const digits1To0 = [...'1234567890'];
+  const pos2Pool = tpl[2] === '#' ? [...'0123456789'] : [tpl[2]];
+  const pos3Pool = tpl[3] === '#' ? digits1To0 : [tpl[3]];
+
+  // Prefer 01..99 before 00 when both pos2 and pos3 are '#'
+  if (tpl[2] === '#' && tpl[3] === '#') {
+    for (const c0 of pos0Pool) {
+      for (const c1 of pos1Pool) {
+        for (let n = 1; n <= 99; n += 1) {
+          const code = `${c0}${c1}${String(n).padStart(2, '0')}`;
+          if (!used.has(code)) return code;
+        }
+        const zeroCode = `${c0}${c1}00`;
+        if (!used.has(zeroCode)) return zeroCode;
+      }
+    }
+  } else {
+    for (const c0 of pos0Pool) {
+      for (const c1 of pos1Pool) {
+        for (const c2 of pos2Pool) {
+          for (const c3 of pos3Pool) {
+            const code = `${c0}${c1}${c2}${c3}`;
+            if (!used.has(code)) return code;
+          }
+        }
+      }
+    }
+  }
+
+  return '';
+}
+
+/**
  * Validate customer creation/update fields and prevent duplicate names within a city.
  */
 export function validateCustomerInput(
-  { name, city, openingBalance },
+  { name, city, openingBalance, customerCode },
   existingCustomers = [],
   ignoreCustomerId = null,
+  validCities = DEFAULT_CITIES,
+  { requireCode = false } = {},
 ) {
   const cleanName = String(name || '').trim();
   if (!cleanName) {
     return { valid: false, error: 'Customer name is required.' };
   }
-  if (!CITIES.includes(city)) {
-    return { valid: false, error: 'Please select one of the 6 collection cities.' };
+  if (!validCities.includes(city)) {
+    return { valid: false, error: 'Please select a valid collection city.' };
   }
   const numOpening = Number(openingBalance ?? 0);
   if (!Number.isFinite(numOpening)) {
     return { valid: false, error: 'Opening balance must be a valid number.' };
+  }
+
+  let cleanCode = null;
+  if (requireCode || (customerCode !== undefined && String(customerCode).trim() !== '')) {
+    const idCheck = validateCustomerId(customerCode, existingCustomers, ignoreCustomerId);
+    if (!idCheck.valid) {
+      return { valid: false, error: idCheck.error };
+    }
+    cleanCode = idCheck.code;
   }
 
   const duplicate = existingCustomers.find(
@@ -228,6 +375,7 @@ export function validateCustomerInput(
       name: cleanName,
       city,
       openingBalance: roundMoney(numOpening),
+      ...(cleanCode !== null ? { customerCode: cleanCode } : {}),
     },
   };
 }
@@ -279,6 +427,7 @@ export function rowsToCsv(rows = []) {
  */
 export function exportLedgerToCsv(ledgerCustomers = []) {
   const headers = [
+    'Customer ID',
     'City',
     'Customer Name',
     'Opening Balance',
@@ -290,6 +439,7 @@ export function exportLedgerToCsv(ledgerCustomers = []) {
   ];
 
   const rows = ledgerCustomers.map((c) => [
+    c.customer_code || '',
     c.city,
     c.name,
     roundMoney(c.openingBalance).toFixed(2),
@@ -306,8 +456,12 @@ export function exportLedgerToCsv(ledgerCustomers = []) {
 /**
  * Export the single-sheet all-cities weekly report as CSV.
  */
-export function exportWeeklyToCsv(ledgerCustomers = [], { startDate, endDate }) {
-  const sheets = buildWeeklyExcelSheetData(ledgerCustomers, { startDate, endDate });
+export function exportWeeklyToCsv(
+  ledgerCustomers = [],
+  { startDate, endDate },
+  cities = DEFAULT_CITIES,
+) {
+  const sheets = buildWeeklyExcelSheetData(ledgerCustomers, { startDate, endDate }, cities);
   const rows = sheets['Weekly Report'] || [];
   const formatted = rows.map((row) =>
     row.map((cell) => (typeof cell === 'number' && !Number.isInteger(cell) ? cell.toFixed(2) : cell)),
@@ -318,11 +472,13 @@ export function exportWeeklyToCsv(ledgerCustomers = [], { startDate, endDate }) 
 /**
  * Build structured sheet arrays (AOA) for multi-sheet Excel export.
  */
-export function buildExcelSheetsData(ledgerCustomers = []) {
-  const summaries = computeCitySummaries(ledgerCustomers);
+export function buildExcelSheetsData(ledgerCustomers = [], cities = DEFAULT_CITIES) {
+  const summaries = computeCitySummaries(ledgerCustomers, cities);
+  const activeCities = Object.keys(summaries.byCity);
 
   const customerRows = [
     [
+      'Customer ID',
       'City',
       'Customer Name',
       'Opening Balance',
@@ -333,6 +489,7 @@ export function buildExcelSheetsData(ledgerCustomers = []) {
       'Notes',
     ],
     ...ledgerCustomers.map((c) => [
+      c.customer_code || '',
       c.city,
       c.name,
       roundMoney(c.openingBalance),
@@ -343,6 +500,7 @@ export function buildExcelSheetsData(ledgerCustomers = []) {
       c.notes || '',
     ]),
     [
+      '',
       'TOTAL',
       `${ledgerCustomers.length} Customers`,
       roundMoney(summaries.all.openingTotal),
@@ -363,7 +521,7 @@ export function buildExcelSheetsData(ledgerCustomers = []) {
       'Total Credit',
       'Updated Balance',
     ],
-    ...CITIES.map((city) => {
+    ...activeCities.map((city) => {
       const b = summaries.byCity[city];
       return [
         city,
@@ -453,7 +611,15 @@ export function getWeekRange(preset = 'last7', referenceDate = new Date()) {
 export function buildWeeklyExcelSheetData(
   ledgerCustomers = [],
   { startDate, endDate },
+  cities = DEFAULT_CITIES,
 ) {
+  const activeCities = [...cities];
+  for (const c of ledgerCustomers) {
+    if (c.city && !activeCities.includes(c.city)) {
+      activeCities.push(c.city);
+    }
+  }
+
   const rows = [
     ['Route Collection Weekly Report (All Cities)'],
     [`Week Span: ${startDate} to ${endDate}`],
@@ -471,9 +637,9 @@ export function buildWeeklyExcelSheetData(
     ],
   ];
 
-  const customerEntriesByCity = new Map(CITIES.map((city) => [city, []]));
+  const customerEntriesByCity = new Map(activeCities.map((city) => [city, []]));
   const cityTotals = new Map(
-    CITIES.map((city) => [
+    activeCities.map((city) => [
       city,
       {
         customers: 0,
@@ -519,6 +685,7 @@ export function buildWeeklyExcelSheetData(
         weeklyTxs.push({
           txDate,
           city: cust.city,
+          customerCode: cust.customer_code || '',
           customerName: cust.name,
           type: tx.type === 'debit' ? 'Debit (+)' : 'Credit (-)',
           amount: amt,
@@ -531,6 +698,7 @@ export function buildWeeklyExcelSheetData(
     const weekClosing = roundMoney(weekOpening + weekDebit - weekCredit);
 
     const entry = {
+      customerCode: cust.customer_code || '',
       city: cust.city,
       name: cust.name,
       weekOpening,
@@ -568,7 +736,7 @@ export function buildWeeklyExcelSheetData(
     card: 0,
   };
 
-  for (const city of CITIES) {
+  for (const city of activeCities) {
     const t = cityTotals.get(city);
     rows.push([
       city,
@@ -606,6 +774,7 @@ export function buildWeeklyExcelSheetData(
   rows.push([]);
   rows.push([
     'ALL CUSTOMERS (WEEKLY LEDGER)',
+    'Customer ID',
     'Customer Name',
     'Week Opening Bal',
     'Week Debit (+)',
@@ -617,7 +786,7 @@ export function buildWeeklyExcelSheetData(
     'Phone',
   ]);
 
-  for (const city of CITIES) {
+  for (const city of activeCities) {
     const entries = [...customerEntriesByCity.get(city)].sort((a, b) =>
       a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }),
     );
@@ -626,6 +795,7 @@ export function buildWeeklyExcelSheetData(
     for (const e of entries) {
       rows.push([
         e.city,
+        e.customerCode,
         e.name,
         e.weekOpening,
         e.weekDebit,
@@ -641,6 +811,7 @@ export function buildWeeklyExcelSheetData(
     const t = cityTotals.get(city);
     rows.push([
       `Subtotal — ${city}`,
+      '',
       `${t.customers} Customer(s)`,
       t.weekOpening,
       t.weekDebit,
@@ -655,6 +826,7 @@ export function buildWeeklyExcelSheetData(
 
   rows.push([
     'GRAND TOTAL',
+    '',
     `${grand.customers} Customer(s)`,
     grand.weekOpening,
     grand.weekDebit,
@@ -668,12 +840,12 @@ export function buildWeeklyExcelSheetData(
 
   weeklyTxs.sort((a, b) => String(b.txDate).localeCompare(String(a.txDate)));
   rows.push([]);
-  rows.push(['WEEKLY TRANSACTIONS', 'City', 'Customer Name', 'Type', 'Amount', 'Payment Method']);
+  rows.push(['WEEKLY TRANSACTIONS', 'City', 'Customer ID', 'Customer Name', 'Type', 'Amount', 'Payment Method']);
   if (weeklyTxs.length === 0) {
-    rows.push(['No transactions in selected week', '', '', '', '', '']);
+    rows.push(['No transactions in selected week', '', '', '', '', '', '']);
   } else {
     for (const tx of weeklyTxs) {
-      rows.push([tx.txDate, tx.city, tx.customerName, tx.type, tx.amount, tx.method]);
+      rows.push([tx.txDate, tx.city, tx.customerCode, tx.customerName, tx.type, tx.amount, tx.method]);
     }
   }
 

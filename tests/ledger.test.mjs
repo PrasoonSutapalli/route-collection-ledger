@@ -13,8 +13,12 @@ import {
   exportWeeklyToCsv,
   filterAndSortCustomers,
   formatMoney,
+  generateNextCustomerId,
   getRetentionCutoffDate,
   getWeekRange,
+  validateCityName,
+  validateCustomerId,
+  validateCustomerIdTemplate,
   validateCustomerInput,
   validateTransactionInput,
 } from '../src/ledger.js';
@@ -159,13 +163,13 @@ test('exports CSV and multi-sheet Excel data cleanly', () => {
   );
 
   const csv = exportLedgerToCsv([c1]);
-  assert.match(csv, /^City,Customer Name,Opening Balance,Total Debit,Total Credit,Updated Balance/);
+  assert.match(csv, /^Customer ID,City,Customer Name,Opening Balance,Total Debit,Total Credit,Updated Balance/);
   assert.match(csv, /"Surya, Store"/);
   assert.match(csv, /750\.00/);
 
   const sheets = buildExcelSheetsData([c1]);
   assert.equal(sheets['Customer Balances'].length, 3); // header + 1 customer + TOTAL row
-  assert.equal(sheets['Customer Balances'][2][5], 750);
+  assert.equal(sheets['Customer Balances'][2][6], 750);
   assert.equal(sheets['City Summary'].length, 8); // header + 6 cities + GRAND TOTAL
   assert.equal(sheets['Transactions'].length, 2); // header + 1 transaction
 
@@ -288,6 +292,51 @@ test('computes 7-day week ranges and single-sheet all-cities weekly Excel & CSV 
     endDate: '2026-12-21',
   });
   assert.match(csv, /Route Collection Weekly Report \(All Cities\)/);
-  assert.match(csv, /Jollaput,Dam Store/);
+  assert.match(csv, /Jollaput,.*,Dam Store/);
   assert.match(csv, /Subtotal — Paderu/);
+});
+
+test('validates city creation and renaming cleanly', () => {
+  const cities = [
+    { id: '1', name: 'Paderu' },
+    { id: '2', name: 'Jollaput' },
+  ];
+  assert.equal(validateCityName('', cities).valid, false);
+  assert.equal(validateCityName('paderu', cities).valid, false);
+  assert.equal(validateCityName('Anakapalle', cities).valid, true);
+  assert.equal(validateCityName('Paderu Town', cities, '1').valid, true);
+  assert.equal(validateCityName('jollaput', cities, '1').valid, false);
+});
+
+test('enforces 4-char customer ID rules and generates IDs from user template', () => {
+  // Valid IDs: 1st = Letter, 2nd = Alphanumeric, 3rd & 4th = Digits
+  assert.equal(validateCustomerId('A101', []).valid, true);
+  assert.equal(validateCustomerId('ab12', []).code, 'AB12');
+  // Invalid IDs
+  assert.equal(validateCustomerId('1A01', []).valid, false); // 1st not letter
+  assert.equal(validateCustomerId('A-01', []).valid, false); // 2nd not alphanumeric
+  assert.equal(validateCustomerId('AA1B', []).valid, false); // 4th not digit
+  assert.equal(validateCustomerId('A12', []).valid, false); // length != 4
+
+  // Duplicate check
+  assert.equal(
+    validateCustomerId('C001', [{ id: '1', name: 'Shop A', customer_code: 'C001' }]).valid,
+    false,
+  );
+
+  // Template validation
+  assert.equal(validateCustomerIdTemplate('C0##').valid, true);
+  assert.equal(validateCustomerIdTemplate('#0##').valid, true);
+  assert.equal(validateCustomerIdTemplate('10##').valid, false);
+  assert.equal(validateCustomerIdTemplate('C0#A').valid, false);
+
+  // Auto-generation from templates
+  const existing = [
+    { id: '1', customer_code: 'C001' },
+    { id: '2', customer_code: 'C002' },
+    { id: '3', customer_code: 'P001' },
+  ];
+  assert.equal(generateNextCustomerId('C0##', 'Paderu', existing), 'C003');
+  assert.equal(generateNextCustomerId('#0##', 'Paderu', existing), 'P002');
+  assert.equal(generateNextCustomerId('AB##', 'Madugula', existing), 'AB01');
 });

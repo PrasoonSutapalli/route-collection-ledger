@@ -1,5 +1,6 @@
 import {
-  CITIES,
+  DEFAULT_CITIES,
+  DEFAULT_ID_TEMPLATE,
   RETENTION_DAYS,
   addDaysToIso,
   buildWeeklyExcelSheetData,
@@ -10,15 +11,19 @@ import {
   exportWeeklyToCsv,
   filterAndSortCustomers,
   formatMoney,
+  generateNextCustomerId,
   getRetentionCutoffDate,
   getWeekRange,
   roundMoney,
+  validateCityName,
+  validateCustomerIdTemplate,
   validateCustomerInput,
   validateTransactionInput,
 } from './ledger.js';
 import { getCloudConfig, saveCloudConfig } from './config.js';
 import { loadDemoStore, resetDemoStore, saveDemoStore } from './demoData.js';
 import {
+  createCityRecord,
   createCustomerRecord,
   createTransactionRecord,
   deleteCustomerRecord,
@@ -27,6 +32,9 @@ import {
   getCurrentSession,
   initSupabaseClient,
   pruneOldTransactions,
+  renameCityRecord,
+  saveCustomerIdTemplate,
+  seedUserCities,
   signInWithEmail,
   signOutUser,
   signUpWithEmail,
@@ -40,6 +48,8 @@ const state = {
   config: getCloudConfig(),
   session: null,
   authMode: 'signin',
+  cities: DEFAULT_CITIES.map((name, idx) => ({ id: `default-${idx}`, name, sort_order: idx })),
+  idTemplate: DEFAULT_ID_TEMPLATE,
   customers: [],
   transactions: [],
   ledgerCustomers: [],
@@ -53,6 +63,7 @@ const state = {
 };
 
 const els = {
+  brandSubtitle: document.getElementById('brandSubtitle'),
   topbarActions: document.getElementById('topbarActions'),
   syncStatusPill: document.getElementById('syncStatusPill'),
   fileProtocolBanner: document.getElementById('fileProtocolBanner'),
@@ -103,6 +114,8 @@ const els = {
   emptyStateDesc: document.getElementById('emptyStateDesc'),
 
   btnRefresh: document.getElementById('btnRefresh'),
+  btnManageCities: document.getElementById('btnManageCities'),
+  btnIdTemplate: document.getElementById('btnIdTemplate'),
   btnExportExcel: document.getElementById('btnExportExcel'),
   btnExportCsv: document.getElementById('btnExportCsv'),
   btnPinSettings: document.getElementById('btnPinSettings'),
@@ -115,6 +128,8 @@ const els = {
   customerForm: document.getElementById('customerForm'),
   customerEditId: document.getElementById('customerEditId'),
   customerCityInput: document.getElementById('customerCityInput'),
+  customerCodeInput: document.getElementById('customerCodeInput'),
+  btnAutoCustomerCode: document.getElementById('btnAutoCustomerCode'),
   customerNameInput: document.getElementById('customerNameInput'),
   customerOpeningInput: document.getElementById('customerOpeningInput'),
   customerPhoneInput: document.getElementById('customerPhoneInput'),
@@ -161,6 +176,20 @@ const els = {
   btnDownloadWeeklyCsv: document.getElementById('btnDownloadWeeklyCsv'),
   btnDownloadWeeklyExcel: document.getElementById('btnDownloadWeeklyExcel'),
 
+  citiesModal: document.getElementById('citiesModal'),
+  addCityForm: document.getElementById('addCityForm'),
+  newCityNameInput: document.getElementById('newCityNameInput'),
+  btnAddCitySubmit: document.getElementById('btnAddCitySubmit'),
+  cityManageError: document.getElementById('cityManageError'),
+  citiesManageList: document.getElementById('citiesManageList'),
+
+  idTemplateModal: document.getElementById('idTemplateModal'),
+  idTemplateForm: document.getElementById('idTemplateForm'),
+  idTemplateInput: document.getElementById('idTemplateInput'),
+  idTemplatePreview: document.getElementById('idTemplatePreview'),
+  idTemplateError: document.getElementById('idTemplateError'),
+  btnSaveIdTemplate: document.getElementById('btnSaveIdTemplate'),
+
   pinSetupModal: document.getElementById('pinSetupModal'),
   pinSetupForm: document.getElementById('pinSetupForm'),
   pinSetupInput: document.getElementById('pinSetupInput'),
@@ -192,13 +221,29 @@ function getTodayIso() {
   return local.toISOString().slice(0, 10);
 }
 
+function getCityNames() {
+  const names = state.cities.map((c) => c.name).filter(Boolean);
+  return names.length > 0 ? names : [...DEFAULT_CITIES];
+}
+
+function renderBrandSubtitle() {
+  if (els.brandSubtitle) {
+    els.brandSubtitle.textContent = getCityNames().join(' · ');
+  }
+}
+
 function populateCityOptions() {
+  const previous = els.customerCityInput.value;
+  const cityNames = getCityNames();
   els.customerCityInput.replaceChildren();
-  for (const city of CITIES) {
+  for (const city of cityNames) {
     const opt = document.createElement('option');
     opt.value = city;
     opt.textContent = city;
     els.customerCityInput.appendChild(opt);
+  }
+  if (previous && cityNames.includes(previous)) {
+    els.customerCityInput.value = previous;
   }
 }
 
@@ -230,6 +275,8 @@ function closeAllModals() {
     els.historyModal,
     els.deleteModal,
     els.exportModal,
+    els.citiesModal,
+    els.idTemplateModal,
     els.pinSetupModal,
   ]) {
     closeModal(m);
@@ -323,6 +370,8 @@ async function refreshLedger() {
       saveDemoStore(demo);
     }
 
+    state.cities = demo.cities || DEFAULT_CITIES.map((name, idx) => ({ id: `demo-city-${idx + 1}`, name, sort_order: idx }));
+    state.idTemplate = demo.idTemplate || DEFAULT_ID_TEMPLATE;
     state.customers = demo.customers;
     state.transactions = demo.transactions;
     recomputeAndRender();
@@ -343,7 +392,7 @@ async function refreshLedger() {
       // Fallback handled below if RPC is not deployed yet
     }
 
-    let { customers, transactions } = await fetchAllLedgerData();
+    let { customers, transactions, cities, idTemplate } = await fetchAllLedgerData();
 
     // Client-side safety fallback if RPC was unavailable
     const cutoffDate = getRetentionCutoffDate(new Date(), RETENTION_DAYS);
@@ -367,8 +416,31 @@ async function refreshLedger() {
       const reloaded = await fetchAllLedgerData();
       customers = reloaded.customers;
       transactions = reloaded.transactions;
+      cities = reloaded.cities;
+      idTemplate = reloaded.idTemplate;
     }
 
+    // Seed default + existing customer cities into `cities` table on first use
+    if (Array.isArray(cities) && cities.length === 0 && state.session?.user?.id) {
+      const initialNames = [...DEFAULT_CITIES];
+      for (const c of customers) {
+        if (c.city && !initialNames.some((n) => n.toLowerCase() === c.city.toLowerCase())) {
+          initialNames.push(c.city);
+        }
+      }
+      try {
+        cities = await seedUserCities(state.session.user.id, initialNames);
+      } catch {
+        cities = initialNames.map((name, idx) => ({ id: `local-${idx}`, name, sort_order: idx }));
+      }
+    }
+
+    if (Array.isArray(cities) && cities.length > 0) {
+      state.cities = cities;
+    } else {
+      state.cities = DEFAULT_CITIES.map((name, idx) => ({ id: `default-${idx}`, name, sort_order: idx }));
+    }
+    state.idTemplate = idTemplate || DEFAULT_ID_TEMPLATE;
     state.customers = customers;
     state.transactions = transactions;
     recomputeAndRender();
@@ -388,21 +460,27 @@ function recomputeAndRender() {
   state.ledgerCustomers = state.customers.map((c) =>
     computeCustomerLedger(c, state.transactions),
   );
+  renderBrandSubtitle();
+  populateCityOptions();
   renderCityTabs();
   renderSummary();
   renderCustomers();
 }
 
 function renderCityTabs() {
-  const summaries = computeCitySummaries(state.ledgerCustomers);
+  const cityNames = getCityNames();
+  if (state.activeCity !== 'All' && !cityNames.includes(state.activeCity)) {
+    state.activeCity = 'All';
+  }
+  const summaries = computeCitySummaries(state.ledgerCustomers, cityNames);
   els.cityTabs.replaceChildren();
 
   const tabs = [
     { key: 'All', label: 'All Cities', count: summaries.all.customerCount },
-    ...CITIES.map((city) => ({
+    ...cityNames.map((city) => ({
       key: city,
       label: city,
-      count: summaries.byCity[city].customerCount,
+      count: summaries.byCity[city]?.customerCount || 0,
     })),
   ];
 
@@ -429,7 +507,8 @@ function renderCityTabs() {
 }
 
 function renderSummary() {
-  const summaries = computeCitySummaries(state.ledgerCustomers);
+  const cityNames = getCityNames();
+  const summaries = computeCitySummaries(state.ledgerCustomers, cityNames);
   const bucket =
     state.activeCity === 'All'
       ? summaries.all
@@ -437,7 +516,8 @@ function renderSummary() {
 
   const cur = state.config.currencySymbol;
   els.kpiCustomers.textContent = String(bucket.customerCount);
-  els.kpiScopeLabel.textContent = state.activeCity === 'All' ? 'All 6 Cities' : state.activeCity;
+  els.kpiScopeLabel.textContent =
+    state.activeCity === 'All' ? `All ${cityNames.length} Cities` : state.activeCity;
   els.kpiOpening.textContent = formatMoney(bucket.openingTotal, cur);
   els.kpiDebit.textContent = formatMoney(bucket.debitTotal, cur);
   els.kpiCredit.textContent = formatMoney(bucket.creditTotal, cur);
@@ -477,6 +557,14 @@ function renderCustomers() {
 
 function buildTableRow(cust, cur) {
   const tr = document.createElement('tr');
+
+  // Customer ID
+  const tdId = document.createElement('td');
+  const idBadge = document.createElement('span');
+  idBadge.className = 'id-badge';
+  idBadge.textContent = cust.customer_code || '—';
+  tdId.appendChild(idBadge);
+  tr.appendChild(tdId);
 
   // Name + phone/notes
   const tdName = document.createElement('td');
@@ -554,7 +642,16 @@ function buildMobileCard(cust, cur) {
   const titleWrap = document.createElement('div');
   const title = document.createElement('div');
   title.className = 'cust-name-main';
-  title.textContent = cust.name;
+  if (cust.customer_code) {
+    const idBadge = document.createElement('span');
+    idBadge.className = 'id-badge';
+    idBadge.style.marginRight = '8px';
+    idBadge.textContent = cust.customer_code;
+    title.appendChild(idBadge);
+  }
+  const nameSpan = document.createElement('span');
+  nameSpan.textContent = cust.name;
+  title.appendChild(nameSpan);
   titleWrap.appendChild(title);
   if (cust.phone || cust.notes) {
     const meta = document.createElement('div');
@@ -625,6 +722,7 @@ function getCustomerById(customerId) {
 // --- Modals ---
 function openCustomerModal(customerId = null) {
   els.customerFormError.hidden = true;
+  const cityNames = getCityNames();
   if (customerId) {
     const cust = getCustomerById(customerId);
     if (!cust) return;
@@ -632,15 +730,24 @@ function openCustomerModal(customerId = null) {
     els.customerSaveBtn.textContent = 'Update Customer';
     els.customerEditId.value = cust.id;
     els.customerCityInput.value = cust.city;
+    els.customerCodeInput.value =
+      cust.customer_code ||
+      generateNextCustomerId(state.idTemplate, cust.city, state.customers, cust.id);
     els.customerNameInput.value = cust.name;
     els.customerOpeningInput.value = String(cust.openingBalance);
     els.customerPhoneInput.value = cust.phone || '';
     els.customerNotesInput.value = cust.notes || '';
   } else {
+    const defaultCity = state.activeCity === 'All' ? cityNames[0] : state.activeCity;
     els.customerModalTitle.textContent = 'Add New Customer';
     els.customerSaveBtn.textContent = 'Add Customer';
     els.customerEditId.value = '';
-    els.customerCityInput.value = state.activeCity === 'All' ? CITIES[0] : state.activeCity;
+    els.customerCityInput.value = defaultCity;
+    els.customerCodeInput.value = generateNextCustomerId(
+      state.idTemplate,
+      defaultCity,
+      state.customers,
+    );
     els.customerNameInput.value = '';
     els.customerOpeningInput.value = '0';
     els.customerPhoneInput.value = '';
@@ -724,7 +831,9 @@ function openHistoryModal(customerId) {
   if (!cust) return;
   const cur = state.config.currencySymbol;
 
-  els.historyModalTitle.textContent = cust.name;
+  els.historyModalTitle.textContent = cust.customer_code
+    ? `[${cust.customer_code}] ${cust.name}`
+    : cust.name;
   els.historyModalSubtitle.textContent = `${cust.city}${cust.phone ? ` · ${cust.phone}` : ''}`;
 
   els.historySummary.replaceChildren(
@@ -805,17 +914,20 @@ function makeLocalId(prefix) {
 
 function saveCurrentDemoState() {
   saveDemoStore({
+    cities: state.cities,
+    idTemplate: state.idTemplate,
     customers: state.customers,
     transactions: state.transactions,
   });
 }
 
-async function persistCreateCustomer({ city, name, openingBalance, phone, notes }) {
+async function persistCreateCustomer({ city, customerCode, name, openingBalance, phone, notes }) {
   if (state.mode === 'demo') {
     const nowIso = new Date().toISOString();
     const record = {
       id: makeLocalId('demo-c'),
       city,
+      customer_code: customerCode,
       name,
       opening_balance: openingBalance,
       phone: phone || '',
@@ -830,6 +942,7 @@ async function persistCreateCustomer({ city, name, openingBalance, phone, notes 
   const created = await createCustomerRecord({
     userId: state.session.user.id,
     city,
+    customerCode,
     name,
     openingBalance,
     phone,
@@ -849,6 +962,7 @@ async function persistUpdateCustomer(customerId, updates) {
         ...c,
         ...(updates.name !== undefined ? { name: updates.name } : {}),
         ...(updates.city !== undefined ? { city: updates.city } : {}),
+        ...(updates.customerCode !== undefined ? { customer_code: updates.customerCode } : {}),
         ...(updates.openingBalance !== undefined
           ? { opening_balance: updates.openingBalance }
           : {}),
@@ -968,7 +1082,7 @@ async function handleExportWeeklyExcel() {
   const range = getValidatedExportRange();
   if (!range) return;
 
-  const sheetsData = buildWeeklyExcelSheetData(state.ledgerCustomers, range);
+  const sheetsData = buildWeeklyExcelSheetData(state.ledgerCustomers, range, getCityNames());
   const fileBase = `weekly-collection-${range.startDate}-to-${range.endDate}`;
 
   try {
@@ -999,7 +1113,7 @@ function handleExportWeeklyCsv() {
   const range = getValidatedExportRange();
   if (!range) return;
 
-  const csv = exportWeeklyToCsv(state.ledgerCustomers, range);
+  const csv = exportWeeklyToCsv(state.ledgerCustomers, range, getCityNames());
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -1009,6 +1123,97 @@ function handleExportWeeklyCsv() {
   URL.revokeObjectURL(url);
   closeModal(els.exportModal);
   showToast('Weekly CSV downloaded.');
+}
+
+function openCitiesModal() {
+  els.cityManageError.hidden = true;
+  els.newCityNameInput.value = '';
+  renderCitiesManageList();
+  openModal(els.citiesModal);
+  els.newCityNameInput.focus();
+}
+
+function renderCitiesManageList() {
+  els.citiesManageList.replaceChildren();
+  for (const cityObj of state.cities) {
+    const row = document.createElement('div');
+    row.className = 'city-manage-row';
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = cityObj.name;
+    input.setAttribute('aria-label', `Rename ${cityObj.name}`);
+
+    const saveBtn = makeActionBtn('Rename', 'btn btn-xs btn-outline', async () => {
+      els.cityManageError.hidden = true;
+      const check = validateCityName(input.value, state.cities, cityObj.id);
+      if (!check.valid) {
+        els.cityManageError.textContent = check.error;
+        els.cityManageError.hidden = false;
+        return;
+      }
+      if (check.name === cityObj.name) return;
+
+      saveBtn.disabled = true;
+      setSyncState(true, 'Renaming...');
+      try {
+        const oldName = cityObj.name;
+        if (state.mode === 'demo') {
+          state.cities = state.cities.map((c) =>
+            c.id === cityObj.id ? { ...c, name: check.name } : c,
+          );
+          state.customers = state.customers.map((cust) =>
+            cust.city === oldName ? { ...cust, city: check.name } : cust,
+          );
+          saveCurrentDemoState();
+        } else {
+          await renameCityRecord(cityObj.id, check.name);
+          state.cities = state.cities.map((c) =>
+            c.id === cityObj.id ? { ...c, name: check.name } : c,
+          );
+          state.customers = state.customers.map((cust) =>
+            cust.city === oldName ? { ...cust, city: check.name } : cust,
+          );
+        }
+        if (state.activeCity === oldName) {
+          state.activeCity = check.name;
+        }
+        recomputeAndRender();
+        renderCitiesManageList();
+        setSyncState(false, state.mode === 'demo' ? 'Prototype Mode' : 'Cloud Synced');
+        showToast(`Renamed "${oldName}" to "${check.name}".`);
+      } catch (err) {
+        setSyncState(true, 'Sync Error');
+        els.cityManageError.textContent = err.message || 'Could not rename city.';
+        els.cityManageError.hidden = false;
+      } finally {
+        saveBtn.disabled = false;
+      }
+    });
+
+    row.append(input, saveBtn);
+    els.citiesManageList.appendChild(row);
+  }
+}
+
+function openIdTemplateModal() {
+  els.idTemplateError.hidden = true;
+  els.idTemplateInput.value = state.idTemplate || DEFAULT_ID_TEMPLATE;
+  updateIdTemplatePreview();
+  openModal(els.idTemplateModal);
+  els.idTemplateInput.focus();
+}
+
+function updateIdTemplatePreview() {
+  const raw = els.idTemplateInput.value.trim().toUpperCase();
+  const check = validateCustomerIdTemplate(raw);
+  const city = state.activeCity === 'All' ? getCityNames()[0] : state.activeCity;
+  if (!check.valid) {
+    els.idTemplatePreview.textContent = 'Invalid template';
+    return;
+  }
+  const sample = generateNextCustomerId(check.template, city, state.customers);
+  els.idTemplatePreview.textContent = sample || 'All IDs in template used';
 }
 
 // --- Event Listeners ---
@@ -1185,8 +1390,97 @@ function bindEvents() {
 
   // Topbar actions
   els.btnRefresh.addEventListener('click', () => refreshLedger());
+  els.btnManageCities.addEventListener('click', () => openCitiesModal());
+  els.btnIdTemplate.addEventListener('click', () => openIdTemplateModal());
   els.btnExportExcel.addEventListener('click', () => openExportModal('excel'));
   els.btnExportCsv.addEventListener('click', () => openExportModal('csv'));
+
+  // Manage Cities Modal
+  els.addCityForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    els.cityManageError.hidden = true;
+    const check = validateCityName(els.newCityNameInput.value, state.cities);
+    if (!check.valid) {
+      els.cityManageError.textContent = check.error;
+      els.cityManageError.hidden = false;
+      return;
+    }
+    els.btnAddCitySubmit.disabled = true;
+    setSyncState(true, 'Adding City...');
+    try {
+      let created;
+      if (state.mode === 'demo') {
+        created = {
+          id: makeLocalId('demo-city'),
+          name: check.name,
+          sort_order: state.cities.length,
+        };
+        state.cities.push(created);
+        saveCurrentDemoState();
+      } else {
+        created = await createCityRecord({
+          userId: state.session.user.id,
+          name: check.name,
+          sortOrder: state.cities.length,
+        });
+        state.cities.push(created);
+      }
+      els.newCityNameInput.value = '';
+      recomputeAndRender();
+      renderCitiesManageList();
+      setSyncState(false, state.mode === 'demo' ? 'Prototype Mode' : 'Cloud Synced');
+      showToast(`Added city "${created.name}".`);
+    } catch (err) {
+      setSyncState(true, 'Sync Error');
+      els.cityManageError.textContent = err.message || 'Could not add city.';
+      els.cityManageError.hidden = false;
+    } finally {
+      els.btnAddCitySubmit.disabled = false;
+    }
+  });
+
+  // Customer ID Template Modal
+  els.idTemplateInput.addEventListener('input', () => {
+    els.idTemplateInput.value = els.idTemplateInput.value.toUpperCase();
+    updateIdTemplatePreview();
+  });
+
+  els.idTemplateModal.querySelectorAll('[data-tpl-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      els.idTemplateInput.value = btn.getAttribute('data-tpl-preset');
+      updateIdTemplatePreview();
+    });
+  });
+
+  els.idTemplateForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    els.idTemplateError.hidden = true;
+    const check = validateCustomerIdTemplate(els.idTemplateInput.value);
+    if (!check.valid) {
+      els.idTemplateError.textContent = check.error;
+      els.idTemplateError.hidden = false;
+      return;
+    }
+    els.btnSaveIdTemplate.disabled = true;
+    setSyncState(true, 'Saving...');
+    try {
+      state.idTemplate = check.template;
+      if (state.mode === 'demo') {
+        saveCurrentDemoState();
+      } else {
+        await saveCustomerIdTemplate(state.session.user.id, check.template);
+      }
+      setSyncState(false, state.mode === 'demo' ? 'Prototype Mode' : 'Cloud Synced');
+      closeModal(els.idTemplateModal);
+      showToast(`Customer ID template set to "${check.template}".`);
+    } catch (err) {
+      setSyncState(true, 'Sync Error');
+      els.idTemplateError.textContent = err.message || 'Could not save template.';
+      els.idTemplateError.hidden = false;
+    } finally {
+      els.btnSaveIdTemplate.disabled = false;
+    }
+  });
 
   // Weekly Export Modal
   els.exportModal.querySelectorAll('[data-week-preset]').forEach((btn) => {
@@ -1245,6 +1539,27 @@ function bindEvents() {
   els.btnAddCustomer.addEventListener('click', () => openCustomerModal(null));
   els.btnEmptyAdd.addEventListener('click', () => openCustomerModal(null));
 
+  els.btnAutoCustomerCode.addEventListener('click', () => {
+    const editId = els.customerEditId.value || null;
+    els.customerCodeInput.value = generateNextCustomerId(
+      state.idTemplate,
+      els.customerCityInput.value,
+      state.customers,
+      editId,
+    );
+  });
+
+  els.customerCityInput.addEventListener('change', () => {
+    const editId = els.customerEditId.value || null;
+    if (!editId && state.idTemplate.startsWith('#')) {
+      els.customerCodeInput.value = generateNextCustomerId(
+        state.idTemplate,
+        els.customerCityInput.value,
+        state.customers,
+      );
+    }
+  });
+
   // Add / Edit Customer Submit
   els.customerForm.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1255,9 +1570,12 @@ function bindEvents() {
         name: els.customerNameInput.value,
         city: els.customerCityInput.value,
         openingBalance: els.customerOpeningInput.value,
+        customerCode: els.customerCodeInput.value,
       },
       state.customers,
       editId,
+      getCityNames(),
+      { requireCode: true },
     );
 
     if (!validation.valid) {
@@ -1316,6 +1634,7 @@ function bindEvents() {
       },
       state.customers,
       cust.id,
+      getCityNames(),
     );
 
     if (!validation.valid) {

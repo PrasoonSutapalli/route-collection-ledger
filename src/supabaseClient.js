@@ -68,13 +68,19 @@ export async function signOutUser() {
 
 export async function fetchAllLedgerData() {
   ensureClient();
-  const [customersRes, txRes] = await Promise.all([
+  const [customersRes, txRes, citiesRes, settingsRes] = await Promise.all([
     supabase.from('customers').select('*').order('name', { ascending: true }),
     supabase
       .from('transactions')
       .select('*')
       .order('tx_date', { ascending: false })
       .order('created_at', { ascending: false }),
+    supabase
+      .from('cities')
+      .select('*')
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: true }),
+    supabase.from('user_settings').select('customer_id_template').maybeSingle(),
   ]);
 
   if (customersRes.error) throw customersRes.error;
@@ -83,16 +89,78 @@ export async function fetchAllLedgerData() {
   return {
     customers: customersRes.data || [],
     transactions: txRes.data || [],
+    cities: citiesRes.error ? null : citiesRes.data || [],
+    idTemplate: settingsRes.error ? null : settingsRes.data?.customer_id_template || null,
   };
 }
 
-export async function createCustomerRecord({ userId, city, name, openingBalance, phone, notes }) {
+export async function seedUserCities(userId, cityNames = []) {
+  ensureClient();
+  const rows = cityNames.map((name, idx) => ({
+    user_id: userId,
+    name,
+    sort_order: idx,
+  }));
+  const { data, error } = await supabase.from('cities').insert(rows).select();
+  if (error) throw error;
+  return data || [];
+}
+
+export async function createCityRecord({ userId, name, sortOrder = 0 }) {
+  ensureClient();
+  const { data, error } = await supabase
+    .from('cities')
+    .insert({ user_id: userId, name, sort_order: sortOrder })
+    .select()
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function renameCityRecord(cityId, newName) {
+  ensureClient();
+  const { data, error } = await supabase.rpc('rename_user_city', {
+    p_city_id: cityId,
+    p_new_name: newName,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function saveCustomerIdTemplate(userId, template) {
+  ensureClient();
+  const { data, error } = await supabase
+    .from('user_settings')
+    .upsert(
+      {
+        user_id: userId,
+        customer_id_template: template,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id' },
+    )
+    .select()
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function createCustomerRecord({
+  userId,
+  city,
+  customerCode,
+  name,
+  openingBalance,
+  phone,
+  notes,
+}) {
   ensureClient();
   const { data, error } = await supabase
     .from('customers')
     .insert({
       user_id: userId,
       city,
+      ...(customerCode ? { customer_code: customerCode } : {}),
       name,
       opening_balance: openingBalance,
       phone: phone || '',
@@ -109,6 +177,7 @@ export async function updateCustomerRecord(customerId, updates) {
   const payload = {};
   if (updates.name !== undefined) payload.name = updates.name;
   if (updates.city !== undefined) payload.city = updates.city;
+  if (updates.customerCode !== undefined) payload.customer_code = updates.customerCode;
   if (updates.openingBalance !== undefined) payload.opening_balance = updates.openingBalance;
   if (updates.phone !== undefined) payload.phone = updates.phone;
   if (updates.notes !== undefined) payload.notes = updates.notes;

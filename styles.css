@@ -903,6 +903,69 @@ body {
   color: #ffffff;
 }
 
+.input-inline {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.input-inline input {
+  flex: 1 1 auto;
+}
+
+.field-hint {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.id-badge {
+  display: inline-block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: #edf2f7;
+  color: var(--text);
+  border: 1px solid var(--border);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.city-manage-list {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.city-manage-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.city-manage-row input {
+  flex: 1 1 auto;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 14px;
+}
+
+.template-rules {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .balance-preview {
   display: flex;
   justify-content: space-between;

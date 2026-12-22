@@ -22,7 +22,7 @@
             <div class="brand-mark" aria-hidden="true">₹</div>
             <div>
               <h1>Route Collection Ledger</h1>
-              <p class="brand-sub">G.Madugulu · Paderu · Madugula · Kothakota · Chodavaram · Jollaput</p>
+              <p class="brand-sub" id="brandSubtitle">G.Madugulu · Paderu · Madugula · Kothakota · Chodavaram · Jollaput</p>
             </div>
           </div>
 
@@ -30,6 +30,12 @@
             <span class="sync-pill" id="syncStatusPill">Cloud Synced</span>
             <button type="button" class="btn btn-ghost btn-sm" id="btnRefresh" title="Refresh data">
               Refresh
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btnManageCities">
+              Cities
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btnIdTemplate">
+              ID Template
             </button>
             <button type="button" class="btn btn-ghost btn-sm" id="btnExportExcel">
               Export Excel
@@ -221,7 +227,7 @@
             <input
               type="search"
               id="searchInput"
-              placeholder="Search customer name, phone, or note..."
+              placeholder="Search customer ID, name, phone, or note..."
               aria-label="Search customers"
             />
           </div>
@@ -243,6 +249,7 @@
           <table class="ledger-table">
             <thead>
               <tr>
+                <th>ID</th>
                 <th>Customer Name</th>
                 <th>City</th>
                 <th class="num">Opening Bal</th>
@@ -279,10 +286,29 @@
         </div>
         <form id="customerForm" class="stack-form">
           <input type="hidden" id="customerEditId" />
-          <label class="field">
-            <span>City</span>
-            <select id="customerCityInput" required></select>
-          </label>
+          <div class="two-col">
+            <label class="field">
+              <span>City</span>
+              <select id="customerCityInput" required></select>
+            </label>
+            <label class="field">
+              <span>Customer ID (4 chars)</span>
+              <div class="input-inline">
+                <input
+                  type="text"
+                  id="customerCodeInput"
+                  maxlength="4"
+                  placeholder="C001"
+                  required
+                  style="text-transform: uppercase;"
+                />
+                <button type="button" class="btn btn-xs btn-ghost" id="btnAutoCustomerCode" title="Generate next ID from template">
+                  Auto
+                </button>
+              </div>
+              <small class="field-hint">1st: Letter (A–Z), 2nd: A–Z/0–9, 3rd–4th: Digits (0–9)</small>
+            </label>
+          </div>
           <label class="field">
             <span>Customer Name</span>
             <input type="text" id="customerNameInput" placeholder="e.g. Sri Venkateswara Traders" required />
@@ -439,7 +465,7 @@
         </div>
         <form id="exportForm" class="stack-form">
           <p class="muted">
-            Exports <strong>all 6 cities</strong> together on <strong>one sheet</strong> for the selected 7-day week span.
+            Exports <strong>all cities</strong> together on <strong>one sheet</strong> for the selected 7-day week span.
           </p>
           <div class="week-presets" role="group" aria-label="Week Presets">
             <button type="button" class="btn btn-xs btn-outline active-preset" data-week-preset="last7">
@@ -471,6 +497,76 @@
             <button type="submit" class="btn btn-primary" id="btnDownloadWeeklyExcel">
               Download Excel (.xlsx)
             </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Modal: Manage Cities (Add & Rename) -->
+    <div class="modal-backdrop" id="citiesModal" hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="citiesModalTitle">
+        <div class="modal-header">
+          <h3 id="citiesModalTitle">Manage Collection Cities</h3>
+          <button type="button" class="icon-close" data-close-modal="citiesModal" aria-label="Close">×</button>
+        </div>
+        <form id="addCityForm" class="stack-form">
+          <label class="field">
+            <span>Add New City</span>
+            <div class="input-inline">
+              <input type="text" id="newCityNameInput" placeholder="e.g. Anakapalle" required />
+              <button type="submit" class="btn btn-primary btn-sm" id="btnAddCitySubmit">+ Add City</button>
+            </div>
+          </label>
+          <p class="form-error" id="cityManageError" hidden></p>
+        </form>
+        <div class="city-manage-list" id="citiesManageList"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-close-modal="citiesModal">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: Customer ID Template -->
+    <div class="modal-backdrop" id="idTemplateModal" hidden>
+      <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="idTemplateModalTitle">
+        <div class="modal-header">
+          <h3 id="idTemplateModalTitle">Customer ID Template</h3>
+          <button type="button" class="icon-close" data-close-modal="idTemplateModal" aria-label="Close">×</button>
+        </div>
+        <form id="idTemplateForm" class="stack-form">
+          <p class="muted">
+            Set a 4-character template using <code>#</code> for auto numbers/letters:
+          </p>
+          <ul class="template-rules">
+            <li><strong>1st char:</strong> Letter (<code>A–Z</code>) or <code>#</code> (city initial)</li>
+            <li><strong>2nd char:</strong> Alphanumeric (<code>A–Z</code>, <code>0–9</code>) or <code>#</code></li>
+            <li><strong>3rd &amp; 4th chars:</strong> Numeric digits (<code>0–9</code>) or <code>#</code></li>
+          </ul>
+          <div class="week-presets" role="group" aria-label="Template Examples">
+            <button type="button" class="btn btn-xs btn-outline" data-tpl-preset="C0##">C0##</button>
+            <button type="button" class="btn btn-xs btn-outline" data-tpl-preset="AB##">AB##</button>
+            <button type="button" class="btn btn-xs btn-outline" data-tpl-preset="#0##">#0## (City)</button>
+            <button type="button" class="btn btn-xs btn-outline" data-tpl-preset="P###">P###</button>
+          </div>
+          <label class="field">
+            <span>Template (4 characters)</span>
+            <input
+              type="text"
+              id="idTemplateInput"
+              maxlength="4"
+              placeholder="C0##"
+              required
+              style="text-transform: uppercase; font-weight: 700; letter-spacing: 0.12em;"
+            />
+          </label>
+          <div class="balance-preview">
+            <span>Next Generated ID Preview:</span>
+            <strong id="idTemplatePreview">C001</strong>
+          </div>
+          <p class="form-error" id="idTemplateError" hidden></p>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-ghost" data-close-modal="idTemplateModal">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="btnSaveIdTemplate">Save Template</button>
           </div>
         </form>
       </div>
