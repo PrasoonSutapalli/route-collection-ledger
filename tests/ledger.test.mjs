@@ -294,7 +294,7 @@ test('computes 7-day week ranges and single-sheet all-cities weekly Excel & CSV 
   });
   assert.match(csv, /Route Collection Weekly Report \(All Cities\)/);
   assert.match(csv, /Jollaput,.*,Dam Store/);
-  assert.match(csv, /Subtotal — Paderu/);
+  assert.match(csv, /GRAND TOTAL,.*,2 Customer\(s\)/);
 });
 
 test('validates city creation and renaming cleanly', () => {
@@ -369,17 +369,17 @@ test('validates city removal against last city and assigned customers', () => {
   assert.equal(validateCityRemoval('Paderu', [{ id: '1', name: 'Paderu' }], []).valid, false);
 });
 
-test('exports weekly Excel and CSV rows sorted by Customer ID within each city', () => {
+test('exports weekly Excel and CSV rows sorted by Customer ID across all cities', () => {
   const c1 = computeCustomerLedger(
-    { id: '1', city: 'Paderu', customer_code: 'P010', name: 'Alpha Store', opening_balance: 500 },
+    { id: '1', city: 'Paderu', customer_code: 'C010', name: 'Alpha Store', opening_balance: 500 },
     [],
   );
   const c2 = computeCustomerLedger(
-    { id: '2', city: 'Paderu', customer_code: 'P002', name: 'Zeta Store', opening_balance: 700 },
+    { id: '2', city: 'G.Madugulu', customer_code: 'C002', name: 'Zeta Store', opening_balance: 700 },
     [],
   );
   const c3 = computeCustomerLedger(
-    { id: '3', city: 'Paderu', customer_code: '', name: 'Beta Store', opening_balance: 300 },
+    { id: '3', city: 'Madugula', customer_code: '', name: 'Beta Store', opening_balance: 300 },
     [],
   );
 
@@ -388,13 +388,15 @@ test('exports weekly Excel and CSV rows sorted by Customer ID within each city',
     endDate: '2026-12-21',
   });
   const rows = sheets['Weekly Report'];
-  const paderuRows = rows.filter((r) => r[0] === 'Paderu' && typeof r[1] === 'string' && r[2] !== undefined && r.length === 11);
+  const customerRows = rows.filter(
+    (r) => ['Paderu', 'G.Madugulu', 'Madugula'].includes(r[0]) && r.length === 11,
+  );
   assert.deepEqual(
-    paderuRows.map((r) => [r[1], r[2]]),
+    customerRows.map((r) => [r[1], r[2], r[0]]),
     [
-      ['P002', 'Zeta Store'],
-      ['P010', 'Alpha Store'],
-      ['', 'Beta Store'],
+      ['C002', 'Zeta Store', 'G.Madugulu'],
+      ['C010', 'Alpha Store', 'Paderu'],
+      ['', 'Beta Store', 'Madugula'],
     ],
   );
 });

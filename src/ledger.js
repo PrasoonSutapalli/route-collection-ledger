@@ -830,41 +830,27 @@ export function buildWeeklyExcelSheetData(
     'Phone',
   ]);
 
+  const allCustomerEntries = [];
   for (const city of activeCities) {
-    const entries = [...customerEntriesByCity.get(city)].sort((a, b) =>
-      compareCustomerIds(a.customerCode, b.customerCode, a.name, b.name),
-    );
-    if (entries.length === 0) continue;
+    allCustomerEntries.push(...customerEntriesByCity.get(city));
+  }
+  allCustomerEntries.sort((a, b) =>
+    compareCustomerIds(a.customerCode, b.customerCode, a.name, b.name),
+  );
 
-    for (const e of entries) {
-      rows.push([
-        e.city,
-        e.customerCode,
-        e.name,
-        e.weekOpening,
-        e.weekDebit,
-        e.weekCredit,
-        e.weekClosing,
-        e.cash,
-        e.upi,
-        e.card,
-        e.phone,
-      ]);
-    }
-
-    const t = cityTotals.get(city);
+  for (const e of allCustomerEntries) {
     rows.push([
-      `Subtotal — ${city}`,
-      '',
-      `${t.customers} Customer(s)`,
-      t.weekOpening,
-      t.weekDebit,
-      t.weekCredit,
-      t.weekClosing,
-      t.cash,
-      t.upi,
-      t.card,
-      '',
+      e.city,
+      e.customerCode,
+      e.name,
+      e.weekOpening,
+      e.weekDebit,
+      e.weekCredit,
+      e.weekClosing,
+      e.cash,
+      e.upi,
+      e.card,
+      e.phone,
     ]);
   }
 
@@ -882,7 +868,11 @@ export function buildWeeklyExcelSheetData(
     '',
   ]);
 
-  weeklyTxs.sort((a, b) => String(b.txDate).localeCompare(String(a.txDate)));
+  weeklyTxs.sort(
+    (a, b) =>
+      compareCustomerIds(a.customerCode, b.customerCode, a.customerName, b.customerName) ||
+      String(b.txDate).localeCompare(String(a.txDate)),
+  );
   rows.push([]);
   rows.push(['WEEKLY TRANSACTIONS', 'City', 'Customer ID', 'Customer Name', 'Type', 'Amount', 'Payment Method']);
   if (weeklyTxs.length === 0) {
