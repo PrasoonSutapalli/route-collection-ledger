@@ -172,6 +172,8 @@ const els = {
 
   exportModal: document.getElementById('exportModal'),
   exportForm: document.getElementById('exportForm'),
+  exportSelectAllCities: document.getElementById('exportSelectAllCities'),
+  exportCityChecklist: document.getElementById('exportCityChecklist'),
   exportStartDate: document.getElementById('exportStartDate'),
   exportEndDate: document.getElementById('exportEndDate'),
   exportError: document.getElementById('exportError'),
@@ -1039,6 +1041,7 @@ async function handleDeleteTransaction(txId, customerId) {
 function openExportModal(preferFormat = 'excel') {
   els.exportError.hidden = true;
   applyExportPreset('last7');
+  renderExportCityChecklist();
 
   const isCsv = preferFormat === 'csv';
   els.btnDownloadWeeklyCsv.classList.toggle('btn-primary', isCsv);
@@ -1047,6 +1050,41 @@ function openExportModal(preferFormat = 'excel') {
   els.btnDownloadWeeklyExcel.classList.toggle('btn-outline', isCsv);
 
   openModal(els.exportModal);
+}
+
+function renderExportCityChecklist() {
+  const cities = getCityNames();
+  const selectAllByDefault =
+    state.activeCity === 'All' || !cities.includes(state.activeCity);
+
+  els.exportCityChecklist.replaceChildren();
+  for (const city of cities) {
+    const label = document.createElement('label');
+    label.className = 'export-city-chip';
+
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.value = city;
+    checkbox.checked = selectAllByDefault || city === state.activeCity;
+    checkbox.addEventListener('change', syncExportSelectAllState);
+
+    const text = document.createElement('span');
+    text.textContent = city;
+
+    label.append(checkbox, text);
+    els.exportCityChecklist.appendChild(label);
+  }
+  syncExportSelectAllState();
+}
+
+function syncExportSelectAllState() {
+  const boxes = Array.from(
+    els.exportCityChecklist.querySelectorAll('input[type="checkbox"]'),
+  );
+  const checkedCount = boxes.filter((b) => b.checked).length;
+  els.exportSelectAllCities.checked = boxes.length > 0 && checkedCount === boxes.length;
+  els.exportSelectAllCities.indeterminate =
+    checkedCount > 0 && checkedCount < boxes.length;
 }
 
 function applyExportPreset(preset) {
@@ -1058,34 +1096,54 @@ function applyExportPreset(preset) {
   });
 }
 
-function getValidatedExportRange() {
+function getValidatedExportOptions() {
   els.exportError.hidden = true;
   const startDate = els.exportStartDate.value;
   const endDate = els.exportEndDate.value;
+  const boxes = Array.from(
+    els.exportCityChecklist.querySelectorAll('input[type="checkbox"]'),
+  );
+  const selectedCities = boxes.filter((b) => b.checked).map((b) => b.value);
+
+  if (selectedCities.length === 0) {
+    els.exportError.textContent = 'Please select at least one city to export.';
+    els.exportError.hidden = false;
+    return null;
+  }
   if (!startDate || !endDate) {
     els.exportError.textContent = 'Please select both start and end dates.';
     els.exportError.hidden = false;
     return null;
   }
   if (endDate < startDate) {
-    els.exportError.textContent = 'Week End date must be on or after Week Start date.';
+    els.exportError.textContent = 'End Date must be on or after Start Date.';
     els.exportError.hidden = false;
     return null;
   }
-  if (state.ledgerCustomers.length === 0) {
-    els.exportError.textContent = 'No customer data to export yet.';
+  const allSelected = boxes.length > 0 && selectedCities.length === boxes.length;
+  const hasScopedCustomers = allSelected
+    ? state.ledgerCustomers.length > 0
+    : state.ledgerCustomers.some((c) => selectedCities.includes(c.city));
+  if (!hasScopedCustomers) {
+    els.exportError.textContent = 'No customer data found in the selected city(s).';
     els.exportError.hidden = false;
     return null;
   }
-  return { startDate, endDate };
+  return { startDate, endDate, selectedCities, allSelected };
 }
 
 async function handleExportWeeklyExcel() {
-  const range = getValidatedExportRange();
-  if (!range) return;
+  const opts = getValidatedExportOptions();
+  if (!opts) return;
 
-  const sheetsData = buildWeeklyExcelSheetData(state.ledgerCustomers, range, getCityNames());
-  const fileBase = `weekly-collection-${range.startDate}-to-${range.endDate}`;
+  const { startDate, endDate, selectedCities, allSelected } = opts;
+  const sheetsData = buildWeeklyExcelSheetData(
+    state.ledgerCustomers,
+    { startDate, endDate },
+    selectedCities,
+    { includeAllCustomerCities: allSelected },
+  );
+  const fileBase = `collection-report-${startDate}-to-${endDate}`;
 
   try {
     const XLSX = await import('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm');
@@ -1096,7 +1154,7 @@ async function handleExportWeeklyExcel() {
     }
     XLSX.writeFile(wb, `${fileBase}.xlsx`);
     closeModal(els.exportModal);
-    showToast('Weekly Excel (.xlsx) downloaded.');
+    showToast('Excel (.xlsx) downloaded.');
   } catch {
     const xml = exportSheetsToExcelXml(sheetsData);
     const blob = new Blob([xml], { type: 'application/vnd.ms-excel' });
@@ -1107,24 +1165,30 @@ async function handleExportWeeklyExcel() {
     a.click();
     URL.revokeObjectURL(url);
     closeModal(els.exportModal);
-    showToast('Weekly Excel (.xls) downloaded.');
+    showToast('Excel (.xls) downloaded.');
   }
 }
 
 function handleExportWeeklyCsv() {
-  const range = getValidatedExportRange();
-  if (!range) return;
+  const opts = getValidatedExportOptions();
+  if (!opts) return;
 
-  const csv = exportWeeklyToCsv(state.ledgerCustomers, range, getCityNames());
+  const { startDate, endDate, selectedCities, allSelected } = opts;
+  const csv = exportWeeklyToCsv(
+    state.ledgerCustomers,
+    { startDate, endDate },
+    selectedCities,
+    { includeAllCustomerCities: allSelected },
+  );
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `weekly-collection-${range.startDate}-to-${range.endDate}.csv`;
+  a.download = `collection-report-${startDate}-to-${endDate}.csv`;
   a.click();
   URL.revokeObjectURL(url);
   closeModal(els.exportModal);
-  showToast('Weekly CSV downloaded.');
+  showToast('CSV downloaded.');
 }
 
 function openCitiesModal() {
@@ -1541,6 +1605,15 @@ function bindEvents() {
     els.exportModal.querySelectorAll('[data-week-preset]').forEach((btn) => {
       btn.classList.remove('active-preset');
     });
+  });
+
+  els.exportSelectAllCities.addEventListener('change', () => {
+    const checked = els.exportSelectAllCities.checked;
+    els.exportCityChecklist
+      .querySelectorAll('input[type="checkbox"]')
+      .forEach((box) => {
+        box.checked = checked;
+      });
   });
 
   els.exportForm.addEventListener('submit', (e) => {

@@ -501,8 +501,9 @@ export function exportWeeklyToCsv(
   ledgerCustomers = [],
   { startDate, endDate },
   cities = DEFAULT_CITIES,
+  options = {},
 ) {
-  const sheets = buildWeeklyExcelSheetData(ledgerCustomers, { startDate, endDate }, cities);
+  const sheets = buildWeeklyExcelSheetData(ledgerCustomers, { startDate, endDate }, cities, options);
   const rows = sheets['Weekly Report'] || [];
   const formatted = rows.map((row) =>
     row.map((cell) => (typeof cell === 'number' && !Number.isInteger(cell) ? cell.toFixed(2) : cell)),
@@ -587,7 +588,7 @@ export function buildExcelSheetsData(ledgerCustomers = [], cities = DEFAULT_CITI
   ];
 
   const allTxs = [];
-  for (const cust of ledgerCustomers) {
+  for (const cust of sortedCustomers) {
     for (const tx of cust.transactions || []) {
       allTxs.push({
         txDate: tx.tx_date || '',
@@ -643,6 +644,13 @@ export function getWeekRange(preset = 'last7', referenceDate = new Date()) {
     };
   }
 
+  if (preset === 'thisMonth') {
+    return {
+      startDate: `${todayIso.slice(0, 7)}-01`,
+      endDate: todayIso,
+    };
+  }
+
   return {
     startDate: addDaysToIso(todayIso, -6),
     endDate: todayIso,
@@ -650,23 +658,31 @@ export function getWeekRange(preset = 'last7', referenceDate = new Date()) {
 }
 
 /**
- * Build a single worksheet ('Weekly Report') covering all 6 cities for a 7-day week span.
+ * Build a single worksheet ('Weekly Report') covering selected or all cities for a date span.
  */
 export function buildWeeklyExcelSheetData(
   ledgerCustomers = [],
   { startDate, endDate },
   cities = DEFAULT_CITIES,
+  options = {},
 ) {
+  const { includeAllCustomerCities = true } = options;
   const activeCities = [...cities];
-  for (const c of ledgerCustomers) {
-    if (c.city && !activeCities.includes(c.city)) {
-      activeCities.push(c.city);
+  if (includeAllCustomerCities) {
+    for (const c of ledgerCustomers) {
+      if (c.city && !activeCities.includes(c.city)) {
+        activeCities.push(c.city);
+      }
     }
   }
+  const scopedCustomers = includeAllCustomerCities
+    ? ledgerCustomers
+    : ledgerCustomers.filter((c) => activeCities.includes(c.city));
+  const titleScope = includeAllCustomerCities ? 'All Cities' : activeCities.join(', ');
 
   const rows = [
-    ['Route Collection Weekly Report (All Cities)'],
-    [`Week Span: ${startDate} to ${endDate}`],
+    [`Route Collection Weekly Report (${titleScope})`],
+    [`Date Span: ${startDate} to ${endDate}`],
     [],
     [
       'CITY SUMMARY',
@@ -700,7 +716,7 @@ export function buildWeeklyExcelSheetData(
 
   const weeklyTxs = [];
 
-  for (const cust of ledgerCustomers) {
+  for (const cust of scopedCustomers) {
     const baseOpening = roundMoney(cust.openingBalance);
     let beforeDebit = 0;
     let beforeCredit = 0;

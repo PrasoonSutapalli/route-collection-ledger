@@ -457,18 +457,28 @@
       </div>
     </div>
 
-    <!-- Modal: Export Weekly Report (Excel / CSV, All Cities in 1 Sheet) -->
+    <!-- Modal: Export Report (Excel / CSV, Custom Cities & Date Span) -->
     <div class="modal-backdrop" id="exportModal" hidden>
       <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="exportModalTitle">
         <div class="modal-header">
-          <h3 id="exportModalTitle">Export Weekly Report</h3>
+          <h3 id="exportModalTitle">Export Collection Report</h3>
           <button type="button" class="icon-close" data-close-modal="exportModal" aria-label="Close">×</button>
         </div>
         <form id="exportForm" class="stack-form">
           <p class="muted">
-            Exports <strong>all cities</strong> together on <strong>one sheet</strong> for the selected 7-day week span.
+            Choose <strong>one, multiple, or all cities</strong> and any <strong>date span</strong> to export on one sheet.
           </p>
-          <div class="week-presets" role="group" aria-label="Week Presets">
+          <div class="export-cities-box">
+            <div class="export-cities-head">
+              <span class="export-cities-title">Cities</span>
+              <label class="export-select-all">
+                <input type="checkbox" id="exportSelectAllCities" checked />
+                <span>All Cities</span>
+              </label>
+            </div>
+            <div class="export-city-checklist" id="exportCityChecklist"></div>
+          </div>
+          <div class="week-presets" role="group" aria-label="Date Presets">
             <button type="button" class="btn btn-xs btn-outline active-preset" data-week-preset="last7">
               Last 7 Days
             </button>
@@ -478,14 +488,17 @@
             <button type="button" class="btn btn-xs btn-outline" data-week-preset="lastWeek">
               Last Week
             </button>
+            <button type="button" class="btn btn-xs btn-outline" data-week-preset="thisMonth">
+              This Month
+            </button>
           </div>
           <div class="two-col">
             <label class="field">
-              <span>Week Start</span>
+              <span>Start Date</span>
               <input type="date" id="exportStartDate" required />
             </label>
             <label class="field">
-              <span>Week End</span>
+              <span>End Date</span>
               <input type="date" id="exportEndDate" required />
             </label>
           </div>

@@ -400,3 +400,39 @@ test('exports weekly Excel and CSV rows sorted by Customer ID across all cities'
     ],
   );
 });
+
+test('exports custom city selection (single or multiple) and thisMonth date span', () => {
+  assert.deepEqual(getWeekRange('thisMonth', '2026-12-24'), {
+    startDate: '2026-12-01',
+    endDate: '2026-12-24',
+  });
+
+  const cPaderu = computeCustomerLedger(
+    { id: '1', city: 'Paderu', customer_code: 'P001', name: 'Hill Mart', opening_balance: 1000 },
+    [{ id: 't1', customer_id: '1', type: 'credit', amount: 200, note: 'Cash', tx_date: '2026-12-20' }],
+  );
+  const cMadugula = computeCustomerLedger(
+    { id: '2', city: 'Madugula', customer_code: 'M001', name: 'Valley Store', opening_balance: 500 },
+    [{ id: 't2', customer_id: '2', type: 'debit', amount: 100, note: 'Cash', tx_date: '2026-12-20' }],
+  );
+  const cJollaput = computeCustomerLedger(
+    { id: '3', city: 'Jollaput', customer_code: 'J001', name: 'Dam Store', opening_balance: 900 },
+    [{ id: 't3', customer_id: '3', type: 'credit', amount: 300, note: 'UPI', tx_date: '2026-12-20' }],
+  );
+
+  const sheets = buildWeeklyExcelSheetData(
+    [cPaderu, cMadugula, cJollaput],
+    { startDate: '2026-12-01', endDate: '2026-12-24' },
+    ['Paderu', 'Jollaput'],
+    { includeAllCustomerCities: false },
+  );
+  const rows = sheets['Weekly Report'];
+
+  assert.equal(rows[0][0], 'Route Collection Weekly Report (Paderu, Jollaput)');
+  assert.equal(rows.some((r) => r[0] === 'Madugula'), false);
+  assert.equal(rows.some((r) => r[1] === 'Madugula'), false);
+  assert.deepEqual(
+    rows.find((r) => r[0] === 'GRAND TOTAL (ALL CITIES)'),
+    ['GRAND TOTAL (ALL CITIES)', 2, 1900, 0, 500, 1400, 200, 300, 0],
+  );
+});
